@@ -17,6 +17,13 @@ Platformă de arbitraj pe Arbitrum One, cu împrumut flash de la Aave V3 și sch
 
 **Despre profit.** Proiectul nu promite profit. În simulările de până acum pe Arbitrum, diferențele de preț nu au acoperit comisionul Aave și gasul, iar cele care ar fi ajuns pe plus au fost luate imediat de boți mai rapizi. Cifrele la zi sunt în dashboard, la **Profit**.
 
+**Ce nu s-a putut încerca**, fiindcă cere conturi sau bani:
+
+- modul LIVE și publicarea pe rețeaua reală; repetiția pe o copie a rețelei a mers cap-coadă;
+- publicarea codului sursă pe Arbiscan (`scripts/verify.ts`), care cere o cheie și un contract publicat;
+- mesajele Telegram către un telefon adevărat; testele folosesc un server fals;
+- dashboardul pe un domeniu propriu, cu certificat TLS; varianta fără domeniu este verificată automat.
+
 ## Pornire
 
 Pe un server cu Docker:
