@@ -29,6 +29,7 @@ import { errorText, fromNumber, sleep, toNumber } from "./shared/util.js";
 
 const logger = log("motor");
 const ZERO_ADAPTERS = { uniswap: "0x0000000000000000000000000000000000000001", camelot: "0x0000000000000000000000000000000000000002" };
+const TYPICAL_GAS = 900_000n; // un arbitraj cu doua schimburi, masurat pe fork; filtreaza diferentele care nu acopera nici gasul
 const CONTRACT_OVERHEAD = 230_000n; // verificarile contractului principal peste schimburi; masurat in teste, folosit doar la afisare
 
 /** Leaga toate modulele: citeste piata, cauta trasee, simuleaza, analizeaza, verifica riscul si, daca este permis, executa. */
@@ -55,6 +56,8 @@ export class Engine {
   sequencerEndpoint: { ok: boolean; detail: string } | null = null;
   lastSimulation: { ok: boolean; at: number; detail: string } | null = null;
   aaveLiquidity: Record<string, number> = {};
+  /** Cotatii exacte care nu au reusit la ultima actualizare a tabelului, cu motivul lor. */
+  quoteFailures: Record<string, number> = {};
   private anomalies = new Map<string, { text: string; until: number }>();
   private lastRaw = ""; private readonly cooldown = new Map<string, number>(); private readonly timers: NodeJS.Timeout[] = []; private stopping = false; private rpcErrors = 0; private deciding = false; private readonly known = new Map<string, { signature: string; netUsd: number }>();
 
@@ -149,7 +152,8 @@ export class Engine {
     this.analyzer.observeGaps(this.estimates, (a) => this.oracle.usd(a), now);
     // o diferenta care persista este reluata la 3 secunde, chiar daca preturile nu s-au mai miscat
     if (this.deciding) return;
-    const good = this.estimates.filter((e) => e.netAfterLoanFee > 0 && (this.cooldown.get(e.route.id) ?? 0) < now).sort((a, b) => this.netUsd(b) - this.netUsd(a)).slice(0, 3);
+    const gasUsd = toNumber(this.gas.lastPriceWei * TYPICAL_GAS, 18) * (this.oracle.eth ?? 0);
+    const good = this.estimates.filter((e) => e.netAfterLoanFee > 0 && this.netUsd(e) > gasUsd * 0.5 && (this.cooldown.get(e.route.id) ?? 0) < now).sort((a, b) => this.netUsd(b) - this.netUsd(a)).slice(0, 3);
     if (!good.length) return;
     for (const e of good) this.cooldown.set(e.route.id, now + 3_000);
     if (this.cooldown.size > 2_000) for (const [k, v] of this.cooldown) if (v < now) this.cooldown.delete(k);
@@ -214,6 +218,7 @@ export class Engine {
     // profitul minim cerut in contract acopera si gasul: daca nu se atinge, tranzactia se anuleaza
     const gasUsd = toNumber(gas.costWei, 18) * eth, wanted = fromNumber((s.minNetProfitUsd + gasUsd) / usd, asset.decimals), minProfit = wanted > floor ? wanted : floor;
     const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: minProfit, infrastructureUsd: 0 });
+    if (costs.netProfitUsd < -0.5 * gasUsd) return null; // nu acopera nici jumatate din gas: zgomot, nu oportunitate
     const amountText = `${toNumber(amount, asset.decimals).toFixed(asset.decimals === 6 ? 2 : 4)} ${asset.symbol}`, anomalies = route.legs.map((l) => this.anomalies.get(l.pool.id)?.text).filter((x): x is string => !!x);
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
     const today = this.db.ok ? await this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0 }, loanUsd = toNumber(amount, asset.decimals) * usd;
@@ -249,9 +254,10 @@ export class Engine {
       const amount = Math.min(e.optimalAmount || Math.min(1_000, Math.max(20, thin * 0.002)) / usd, this.maxLoan(e.route.asset.symbol, usd)); return { e, usd, amount: fromNumber(amount, e.route.asset.decimals) };
     }).filter((x) => x.amount > 0n);
     const quotes = await this.lens.quote(items.map((x) => ({ route: x.e.route, amount: x.amount }))), price = await this.gas.gasPrice(), eth = this.oracle.eth ?? 0;
-    this.rows.clear();
+    this.rows.clear(); this.quoteFailures = {};
     items.forEach(({ e, usd, amount }, i) => {
-      const q = quotes[i], { route } = e, a = toNumber(amount, route.asset.decimals); if (!q.ok) return;
+      const q = quotes[i], { route } = e, a = toNumber(amount, route.asset.decimals);
+      if (!q.ok) { const why = `${pathText(route)}: ${q.reason}`; this.quoteFailures[why] = (this.quoteFailures[why] ?? 0) + 1; return; }
       const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, gasUsd = toNumber((q.gasUsed + CONTRACT_OVERHEAD + 30_000n) * price, 18) * eth;
       const curves = route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? legCurve(l, s) : null; }), impact = curves.every(Boolean) ? impactBps(curves.slice(1).reduce((c, m) => chain(c!, m!), curves[0])!, a) : null;
       const two = route.legs.length === 2, stable = route.asset.symbol !== "WETH", buy = two ? (stable ? a / outs[0] : outs[0] / final) : null, sell = two ? (stable ? final / outs[0] : outs[0] / a) : null;

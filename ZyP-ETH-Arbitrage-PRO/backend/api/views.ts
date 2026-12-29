@@ -16,7 +16,7 @@ export function overview(e: Engine, alerts: Alerts) {
       database: e.db.ok ? "ONLINE" : "OFFLINE", redis: e.cache.ok ? "ONLINE" : "OFFLINE", telegram: alerts.telegram.configured ? (alerts.telegram.lastError ? "EROARE" : "CONFIGURAT") : "NECONFIGURAT",
     },
     addresses: checks ? { confirmed: checks.filter((c) => c.ok).length, total: checks.length, bad: checks.filter((c) => !c.ok) } : null, breaker: e.breaker.state(),
-    scanner: { scans: e.scans, changes: e.changes, lastScanAt: e.lastScanAt, scanMs: Math.round(e.scanMs), block: e.lastBlock, pools: e.pools.length, activePools: e.states.size, routes: e.estimates.length, candidates: e.metrics.value("zyp_candidates_total"), opportunities: e.recent.length },
+    scanner: { scans: e.scans, changes: e.changes, lastScanAt: e.lastScanAt, scanMs: Math.round(e.scanMs), block: e.lastBlock, pools: e.pools.length, activePools: e.states.size, routes: e.estimates.length, candidates: e.metrics.value("zyp_candidates_total"), opportunities: e.recent.length, quoteFailures: e.quoteFailures },
     aaveLiquidity: e.aaveLiquidity, prices: e.oracle.all(), gas: { gwei: Number(e.gas.lastPriceWei) / 1e9 }, rpc: rpc.map((r) => ({ ...r, latencyMs: r.latencyMs === null ? null : Math.round(r.latencyMs) })), sequencerEndpoint: e.sequencerEndpoint,
     contract: e.executor.contractState ? { address: e.executor.contractState.address, codeMatches: e.executor.contractState.codeMatches, paused: e.executor.contractState.paused } : null, anomalies: e.currentAnomalies(),
   });

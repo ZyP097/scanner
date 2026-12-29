@@ -65,6 +65,9 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
         bytes reason;
     }
 
+    /// @dev Un fond care consuma tot gasul nu trebuie sa strice si celelalte cotatii din acelasi apel.
+    uint256 private constant QUOTE_GAS = 4_000_000;
+
     error Quoted(uint256 premium, uint256[] outs);
     error NotPool();
     error QuoteFailed();
@@ -91,7 +94,7 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
     {
         bytes memory params = abi.encode(a[0], a[1], a[2], route);
         uint256 g = gasleft();
-        try IAavePool(a[0]).flashLoanSimple(address(this), asset, amount, params, 0) {
+        try IAavePool(a[0]).flashLoanSimple{gas: QUOTE_GAS}(address(this), asset, amount, params, 0) {
             q.reason = abi.encodeWithSelector(QuoteFailed.selector);
         } catch (bytes memory reason) {
             q.gasUsed = g - gasleft();
