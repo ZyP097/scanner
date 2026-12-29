@@ -83,7 +83,9 @@ export function liveRehearsal(stage: () => Stage) {
 
   it("dupa oprire LIVE nu revine singur; dupa o noua activare ia diferenta ramasa", async () => {
     assert.deepEqual(refused(await activate()), ["breaker"]); assert.equal(engine.mode, "SIMULATION"); const count = (await wins()).length; await post("/api/resume"); assert.equal(engine.mode, "SIMULATION"); await sleep(4_000); assert.equal((await wins()).length, count);
-    const r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok))); await remaining("diferenta ramasa", async () => (await wins()).length > count);
+    const r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok)));
+    await s.chain.rpc.send("evm_mine", []); // pe Arbitrum vine alt bloc la 250 ms; copia sta pe loc, iar motorul nu incearca de doua ori aceeasi oportunitate din acelasi bloc
+    await remaining("diferenta ramasa", async () => (await wins()).length > count);
   });
 
   it("siguranta automata inchide si ea modul LIVE", async () => {
