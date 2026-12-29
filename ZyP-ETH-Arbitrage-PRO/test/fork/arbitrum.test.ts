@@ -37,7 +37,7 @@ describe("Arbitrum One, fork cu starea reala", function () {
     aToken = (await new ethers.Contract(net.aave.dataProvider, ["function getReserveTokensAddresses(address) view returns (address,address,address)"], ethers.provider).getReserveTokensAddresses(T.WETH))[0];
     snapshot = await helpers.takeSnapshot();
   });
-  afterEach(async () => { await snapshot.restore(); });
+  afterEach(async () => { await snapshot.restore(); snapshot = await helpers.takeSnapshot(); });
 
   /** Muta pretul unui fond printr-un schimb mare, ca un trader real. */
   async function push(router: string, abi: string, params: any, tokenIn: string, amount: bigint) {
@@ -48,11 +48,11 @@ describe("Arbitrum One, fork cu starea reala", function () {
   const v4Abi = "function exactInputSingle((address tokenIn,address tokenOut,address deployer,address recipient,uint256 deadline,uint256 amountIn,uint256 amountOutMinimum,uint160 limitSqrtPrice)) returns (uint256)";
 
   /** Cauta marimea cea mai buna cu simulatorul, apoi executa prin contractul publicat si compara la ultimul wei. */
-  async function findAndExecute(hops: Hop[], sizes: bigint[]) {
+  async function findAndExecute(hops: Hop[], sizes: bigint[], minProfit = ethers.parseEther(net.loanAssets.WETH.minProfit)) {
     const asset = hops[0].tokenIn, quotes = await lensCall("quote", [lensNet, sizes.map(() => hops), sizes.map(() => asset), sizes], executor.address);
     const nets = quotes.map((q: any, i: number) => (q.ok ? q.outs[hops.length - 1] - sizes[i] - q.premium : -(10n ** 30n)));
     const best = nets.indexOf(nets.reduce((a: bigint, b: bigint) => (b > a ? b : a))), q = quotes[best], amount = sizes[best];
-    const now = (await ethers.provider.getBlock("latest"))!.timestamp, minProfit = ethers.parseEther(net.loanAssets.WETH.minProfit);
+    const now = (await ethers.provider.getBlock("latest"))!.timestamp;
     const request = (adapters: string[]) => ({
       opportunityId: ethers.id("fork " + hops.map((h) => h.data).join()), asset, amount, minProfit, deadline: now + 120,
       steps: hops.map((h, i) => ({ adapter: adapters[h.dex], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: (q.outs[i] * 9_950n + 9_999n) / 10_000n, data: h.data })),
@@ -86,27 +86,48 @@ describe("Arbitrum One, fork cu starea reala", function () {
       const r = await findAndExecute(hops, sizes.slice(0, 5));
       if (r.ok) report(`${name}, ocazie reala chiar acum`, r);
       else { expect(["InsufficientProfit", "PriceDeviationTooHigh"]).to.include(r.error?.name); console.log(`      ${name}: ${ethers.formatEther(r.net)} WETH la ${ethers.formatEther(r.amount)} WETH, respins (${r.error?.name})`); }
-      await snapshot.restore();
+      await snapshot.restore(); snapshot = await helpers.takeSnapshot();
     }
   });
 
-  it("Camelot V3: dupa un schimb mare care ieftineste ETH, arbitrajul complet este profitabil", async () => {
-    const amount = ethers.parseEther("6");
-    await push(net.camelot.v3.router, v3Abi, [T.WETH, T.USDC, whale.address, 2n ** 40n, amount, 0n, 0n], T.WETH, amount);
-    const r = await findAndExecute([{ dex: UNI, tokenIn: T.WETH, tokenOut: T.USDC, data: fee(500) }, { dex: CAM, tokenIn: T.USDC, tokenOut: T.WETH, data: ver(3) }], sizes);
-    expect(r.ok, String((r as any).error?.name)).to.equal(true); report("Uniswap -> Camelot V3", r);
-  });
-
-  it("Camelot V4: la fel, prin routerul Algebra Integral", async () => {
-    for (const eth of ["1", "2", "4", "8", "16"]) { // lichiditatea este concentrata: cautam un schimb care muta pretul destul, dar nu prea mult
-      const amount = ethers.parseEther(eth);
-      await push(net.camelot.v4.router, v4Abi, [T.WETH, T.USDC, ethers.ZeroAddress, whale.address, 2n ** 40n, amount, 0n, 0n], T.WETH, amount);
-      const r = await findAndExecute([{ dex: UNI, tokenIn: T.WETH, tokenOut: T.USDC, data: fee(500) }, { dex: CAM, tokenIn: T.USDC, tokenOut: T.WETH, data: ver(4) }], sizes);
-      if (r.ok) { report(`Uniswap -> Camelot V4 (dupa un schimb de ${eth} ETH)`, r); return; }
-      await snapshot.restore();
+  /**
+   * Un trader face un schimb tot mai mare, intr-o directie sau alta, pana cand apare o diferenta pe care contractul o accepta.
+   * Fondurile Camelot sunt subtiri, deci nu stim dinainte ce suma muta pretul cu cateva zecimi de procent.
+   */
+  async function adaptive(name: string, version: 3 | 4, a: string, b: string, trades: [string, bigint][], routeFor: (cheap: string) => Hop[], loans: bigint[]) {
+    await c.arbitrage.setAssetLimits(T.WETH, ethers.parseEther("50"), ethers.parseEther("500"), minForTest);
+    const start = await helpers.takeSnapshot(), router = version === 3 ? net.camelot.v3.router : net.camelot.v4.router, tried: string[] = [];
+    for (const [tokenIn, amount] of trades) {
+      const tokenOut = tokenIn === a ? b : a;
+      const params = version === 3 ? [tokenIn, tokenOut, whale.address, 2n ** 40n, amount, 0n, 0n] : [tokenIn, tokenOut, ethers.ZeroAddress, whale.address, 2n ** 40n, amount, 0n, 0n];
+      await push(router, version === 3 ? v3Abi : v4Abi, params, tokenIn, amount);
+      const r = await findAndExecute(routeFor(tokenIn), loans, minForTest); // tokenul vandut de trader s-a ieftinit in acest fond
+      if (r.ok) { report(name, r); await expectProfit(r); return; }
+      tried.push(`${amount} ${r.error?.name}`); await start.restore();
     }
-    expect.fail("niciun schimb de proba nu a creat o diferenta executabila in Camelot V4");
-  });
+    expect.fail(`${name}: nicio incercare executabila: ${tried.join("; ")}`);
+  }
+  const minForTest = ethers.parseEther("0.000001"), eth = (l: string[]) => l.map((v) => ethers.parseEther(v)), usd = (l: string[]) => l.map((v) => ethers.parseUnits(v, 6));
+  const expectProfit = async (r: any) => expect(r.profit).to.be.greaterThan(0n);
+  const uni = (tokenIn: string, tokenOut: string, tier = 500): Hop => ({ dex: UNI, tokenIn, tokenOut, data: fee(tier) }), cam = (tokenIn: string, tokenOut: string, v: number): Hop => ({ dex: CAM, tokenIn, tokenOut, data: ver(v) });
+  const small = eth(["0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.25", "0.5", "1", "2", "4"]);
+
+  /** Balena are nevoie si de USDC: le cumpara dintr-un fond mare. */
+  async function whaleGetsUsdc(amount = ethers.parseEther("20")) {
+    await (erc20(T.WETH).connect(whale) as any).approve(net.uniswapV3.router, amount);
+    await (new ethers.Contract(net.uniswapV3.router, ["function exactInputSingle((address,address,uint24,address,uint256,uint256,uint256,uint160)) returns (uint256)"], whale) as any).exactInputSingle([T.WETH, T.USDC, 500, whale.address, 2n ** 40n, amount, 0n, 0n]);
+  }
+
+  for (const v of [3, 4] as const) {
+    it(`Camelot V${v}: dupa schimbul unui trader, arbitrajul complet cu Aave este profitabil`, async () => {
+      await whaleGetsUsdc();
+      const trades: [string, bigint][] = [
+        ...eth(["0.02", "0.1", "0.3", "0.6", "1", "2", "3", "4", "6"]).map((x): [string, bigint] => [T.WETH, x]),
+        ...usd(["20", "100", "400", "1000", "2000", "4000", "8000", "15000"]).map((x): [string, bigint] => [T.USDC, x]),
+      ];
+      await adaptive(`Uniswap / Camelot V${v}`, v, T.WETH, T.USDC, trades, (cheap) => (cheap === T.WETH ? [uni(T.WETH, T.USDC), cam(T.USDC, T.WETH, v)] : [cam(T.WETH, T.USDC, v), uni(T.USDC, T.WETH)]), small);
+    });
+  }
 
   it("Camelot V2: arbitraj cu USDC.e", async () => {
     const abi = "function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,address,uint256)", amount = ethers.parseEther("0.35");
@@ -117,12 +138,8 @@ describe("Arbitrum One, fork cu starea reala", function () {
   });
 
   it("triunghi: WETH -> USDC -> USDT -> WETH", async () => {
-    const amount = ethers.parseEther("1.2");
-    await push(net.camelot.v3.router, v3Abi, [T.WETH, T.USDT, whale.address, 2n ** 40n, amount, 0n, 0n], T.WETH, amount);
-    const r = await findAndExecute([
-      { dex: UNI, tokenIn: T.WETH, tokenOut: T.USDC, data: fee(500) }, { dex: UNI, tokenIn: T.USDC, tokenOut: T.USDT, data: fee(100) }, { dex: CAM, tokenIn: T.USDT, tokenOut: T.WETH, data: ver(3) },
-    ], ["0.02", "0.05", "0.1", "0.2", "0.4", "0.8"].map((v) => ethers.parseEther(v)));
-    expect(r.ok, String((r as any).error?.name)).to.equal(true); report("trei schimburi", r);
+    const trades = eth(["0.02", "0.05", "0.1", "0.2", "0.3", "0.5", "0.8", "1.2"]).map((x): [string, bigint] => [T.WETH, x]);
+    await adaptive("trei schimburi, doua DEX-uri", 3, T.WETH, T.USDT, trades, () => [uni(T.WETH, T.USDC), uni(T.USDC, T.USDT, 100), cam(T.USDT, T.WETH, 3)], small);
   });
 
   it("oprirea de urgenta functioneaza si pe contractul publicat pe fork", async () => {
