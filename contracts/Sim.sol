@@ -23,7 +23,7 @@ contract Sim {
     uint160 private constant MAX = 1461446703485210103287273052203988822378723970341;
 
     // d[0] = numarul total de sume; apoi, pentru fiecare traseu:
-    // nr. schimburi | schimburi pregatitoare<<8, cate 4 cuvinte pe schimb (tip | fee<<8 | spacing<<40, fond, token intrare, token iesire), nr. sume, sumele
+    // nr. schimburi | schimburi pregatitoare<<8, cate 4 cuvinte pe schimb (tip | fee<<8 | spacing<<40 | hooks<<96, fond, token intrare, token iesire), nr. sume, sumele
     // Schimburile pregatitoare aduc doar tokenul de pornire (de ex. ETH -> USDC) si nu intra in calcul.
     // raspuns, pentru fiecare suma, 6 cuvinte: cat iese, gasul, cu cat s-a pornit si cat a iesit din primele 3 schimburi (0 daca a esuat)
     function run(address weth, uint256[] calldata d) external returns (uint256[] memory r) {
@@ -74,7 +74,7 @@ contract Sim {
         if (kind == 1) {
             IV3(pool).swap(address(this), z, int256(amount), z ? MIN : MAX, abi.encode(a));
         } else if (kind == 3) {
-            IManager(pool).unlock(abi.encode(weth, uint24(w >> 8), int24(uint24(w >> 40)), a, b, amount));
+            IManager(pool).unlock(abi.encode(weth, w, a, b, amount));
         } else {
             _send(a, pool, amount);
             (bool ok, bytes memory q) = pool.staticcall(abi.encodeWithSignature("getReserves()"));
@@ -95,8 +95,8 @@ contract Sim {
     }
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
-        (address weth, uint24 fee, int24 spacing, address a, address b, uint256 amount) =
-            abi.decode(data, (address, uint24, int24, address, address, uint256));
+        (address weth, uint256 w, address a, address b, uint256 amount) =
+            abi.decode(data, (address, uint256, address, address, uint256));
         IManager m = IManager(msg.sender);
         if (a == weth) {
             IWETH(weth).withdraw(amount);
@@ -105,7 +105,7 @@ contract Sim {
         bool toEth = b == weth;
         if (toEth) b = address(0);
         bool z = a < b;
-        int256 d = m.swap(Key(z ? a : b, z ? b : a, fee, spacing, address(0)), Params(z, -int256(amount), z ? MIN : MAX), "");
+        int256 d = m.swap(Key(z ? a : b, z ? b : a, uint24(w >> 8), int24(uint24(w >> 40)), address(uint160(w >> 96))), Params(z, -int256(amount), z ? MIN : MAX), "");
         int128 d0 = int128(d >> 128);
         int128 d1 = int128(d);
         uint256 pay = uint128(-(z ? d0 : d1));

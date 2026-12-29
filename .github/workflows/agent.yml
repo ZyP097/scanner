@@ -12,9 +12,12 @@ on:
       left:
         description: Cate ture sa mai porneasca dupa aceasta
         default: "0"
+      nets:
+        description: Doar anumite retele, separate prin virgula (gol = alese automat)
+        default: ""
   push:
     branches: [main]
-    paths: [agent.mjs, engine.js, sim.js, .github/workflows/agent.yml]
+    paths: [agent.mjs, engine.js, sim.js, nets.js, .github/workflows/agent.yml]
 permissions:
   contents: write
   actions: write
@@ -30,6 +33,7 @@ jobs:
           node-version: 22
       - name: Scaneaza
         env:
+          NETS: ${{ inputs.nets }}
           MINUTES: ${{ inputs.minutes || (github.event_name == 'push' && '4') || '10' }}
         run: |
           curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/data/agent.json" -o agent.json || true
@@ -48,4 +52,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEFT: ${{ inputs.left }}
           MIN: ${{ inputs.minutes }}
-        run: gh workflow run agent.yml --repo "$GITHUB_REPOSITORY" -f minutes="$MIN" -f left="$((LEFT-1))"
+          ONLY: ${{ inputs.nets }}
+        run: gh workflow run agent.yml --repo "$GITHUB_REPOSITORY" -f minutes="$MIN" -f nets="$ONLY" -f left="$((LEFT-1))"
