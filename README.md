@@ -1,6 +1,6 @@
 # Scanner arbitraj
 
-Compara preturi pe Ethereum, Arbitrum si Base. Doar simulare: nu are chei si nu trimite tranzactii.
+Compara preturi pe Ethereum, Arbitrum, Base si Optimism. Doar simulare: nu are chei si nu trimite tranzactii.
 
 https://zyp097.github.io/scanner/
 
