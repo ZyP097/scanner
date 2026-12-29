@@ -44,7 +44,7 @@ export async function trade(chain: Chain, trader: any, tokenIn: string, tokenOut
   const router = chain.world.network.camelot.v3.router, token = erc20(tokenIn, trader);
   if (mint) await (await token.mint(trader.address, amount)).wait(); await (await token.approve(router, amount)).wait();
   const r = new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any;
-  await (await r.exactInputSingle([tokenIn, tokenOut, trader.address, 2n ** 40n, amount, 0n, 0n])).wait();
+  await (await r.exactInputSingle([tokenIn, tokenOut, trader.address, 2n ** 40n, amount, 0n, 0n], { gasLimit: 5_000_000 })).wait(); // gas fix: botul poate schimba fondul intre estimare si executie
 }
 
 /**

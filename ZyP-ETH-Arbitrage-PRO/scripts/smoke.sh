@@ -11,6 +11,9 @@ W=$(docker compose exec -T backend node -e 'const W = require("ws"), w = new W("
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/emergency-stop")" = 401 ] && ok "administrarea cere token" || fail "administrarea nu cere token"
 T=$(grep '^ADMIN_TOKEN=' .env | cut -d= -f2); C() { curl -fsS -X "$1" -H "authorization: Bearer $T" "$URL$2"; }
 C POST /api/emergency-stop | grep -q '"emergencyStop":true' && C POST /api/resume | grep -q '"emergencyStop":false' && ok "oprirea de urgenta si repornirea functioneaza" || fail "oprirea de urgenta"
+G=""; for i in $(seq 20); do G=$(docker compose exec -T backend node -e 'fetch("http://127.0.0.1:4000/api/live/checklist").then((r) => r.json()).then((x) => console.log(x.items.filter((i) => i.ok).map((i) => i.id).join(" ")))' | tr -d '\r'); [[ " $G " == *" addresses "* ]] && break; sleep 3; done
+MISSING=""; for id in network tests addresses services breaker; do [[ " $G " == *" $id "* ]] || MISSING="$MISSING $id"; done
+[ -z "$MISSING" ] && ok "in lista LIVE trec verificarile care nu tin de contract, portofel si audit: $G" || fail "in lista LIVE nu trec:$MISSING"
 R=$(curl -s -X POST -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"phrase":"ACTIVEZ LIVE PE ARBITRUM ONE"}' "$URL/api/live/activate"); echo "$R" | grep -q '"mode":"SIMULATION"' && ok "LIVE este refuzat fara audit si fara contract" || fail "LIVE nu a fost refuzat: $R"
 if [ -n "$(docker compose --profile monitorizare ps -q prometheus 2>/dev/null)" ]; then
   P=""; for i in $(seq 30); do P=$(docker compose exec -T proxy wget -qO- 'http://prometheus:9090/api/v1/query?query=zyp_scans_total' 2>/dev/null || true); echo "$P" | grep -q '"value"' && break; sleep 3; done
