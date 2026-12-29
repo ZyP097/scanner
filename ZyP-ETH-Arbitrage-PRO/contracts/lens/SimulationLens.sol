@@ -76,24 +76,30 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
         external
         returns (Quote[] memory out)
     {
-        address uni = address(new UniswapAdapter(n.uniswapRouter));
-        address cam = address(new CamelotAdapter(n.camelotV4Router, n.camelotV3Router, n.camelotV2Router));
-        address pool = IPoolAddressesProvider(n.addressesProvider).getPool();
+        address[3] memory a = [
+            IPoolAddressesProvider(n.addressesProvider).getPool(),
+            address(new UniswapAdapter(n.uniswapRouter)),
+            address(new CamelotAdapter(n.camelotV4Router, n.camelotV3Router, n.camelotV2Router))
+        ];
         out = new Quote[](routes.length);
-        for (uint256 i; i < routes.length; ++i) {
-            uint256 g = gasleft();
-            try IAavePool(pool).flashLoanSimple(
-                address(this), assets[i], amounts[i], abi.encode(pool, uni, cam, routes[i]), 0
-            ) {
-                out[i].reason = abi.encodeWithSelector(QuoteFailed.selector);
-            } catch (bytes memory reason) {
-                out[i].gasUsed = g - gasleft();
-                if (reason.length > 4 && bytes4(reason) == Quoted.selector) {
-                    (out[i].premium, out[i].outs) = abi.decode(_tail(reason), (uint256, uint256[]));
-                    out[i].ok = true;
-                } else {
-                    out[i].reason = reason;
-                }
+        for (uint256 i; i < routes.length; ++i) out[i] = _quote(a, routes[i], assets[i], amounts[i]);
+    }
+
+    function _quote(address[3] memory a, Hop[] calldata route, address asset, uint256 amount)
+        private
+        returns (Quote memory q)
+    {
+        bytes memory params = abi.encode(a[0], a[1], a[2], route);
+        uint256 g = gasleft();
+        try IAavePool(a[0]).flashLoanSimple(address(this), asset, amount, params, 0) {
+            q.reason = abi.encodeWithSelector(QuoteFailed.selector);
+        } catch (bytes memory reason) {
+            q.gasUsed = g - gasleft();
+            if (reason.length > 4 && bytes4(reason) == Quoted.selector) {
+                (q.premium, q.outs) = abi.decode(_tail(reason), (uint256, uint256[]));
+                q.ok = true;
+            } else {
+                q.reason = reason;
             }
         }
     }

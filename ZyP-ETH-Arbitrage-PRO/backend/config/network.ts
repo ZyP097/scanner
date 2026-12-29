@@ -13,11 +13,15 @@ export interface NetworkConfig {
 }
 
 /** Aceeasi configurare ca la deployment. Pentru alta retea EVM se adauga alt fisier, cu aceeasi forma. */
-export function loadNetwork(name = "arbitrum"): NetworkConfig {
+export function loadNetwork(name = "arbitrum", explicit = process.env.NETWORK_FILE): NetworkConfig {
+  if (explicit) return parse(readFileSync(explicit, "utf8"));
   const candidates = [new URL(`../../config/${name}.json`, import.meta.url), new URL(`../../../config/${name}.json`, import.meta.url)];
   const file = candidates.find((u) => existsSync(u));
   if (!file) throw new Error(`Lipseste config/${name}.json`);
-  const raw = JSON.parse(readFileSync(file, "utf8"));
+  return parse(readFileSync(file, "utf8"));
+}
+function parse(text: string): NetworkConfig {
+  const raw = JSON.parse(text);
   for (const [symbol, t] of Object.entries<any>(raw.tokens)) t.symbol = symbol;
   return raw;
 }

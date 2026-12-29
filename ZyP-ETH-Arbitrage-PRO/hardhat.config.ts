@@ -9,7 +9,7 @@ import { configVariable, defineConfig } from "hardhat/config";
 // SOLC_PATH: compilator local, pentru masini fara acces la binaries.soliditylang.org. Versiunea este verificata oricum.
 const solcPath = process.env.SOLC_PATH;
 const compiler = (settings: object) => ({ version: "0.8.24", ...(solcPath ? { path: solcPath } : {}), settings });
-const optimized = { viaIR: true, optimizer: { enabled: true, runs: 2_000 }, evmVersion: "cancun" };
+const optimized = { optimizer: { enabled: true, runs: 2_000 }, evmVersion: "cancun" };
 
 export default defineConfig({
   plugins: [hardhatEthers, hardhatChaiMatchers, hardhatKeystore, hardhatMocha, hardhatNetworkHelpers, hardhatVerify],
@@ -32,6 +32,8 @@ export default defineConfig({
   networks: {
     // retea locala cu chain ID-ul Arbitrum, fiindca acest contract refuza orice alta retea
     local: { type: "edr-simulated", chainType: "generic", chainId: 42161, hardfork: "cancun", allowUnlimitedContractSize: false },
+    // nodul local pornit de scripts/local-world.ts sau de "hardhat node"
+    localhost: { type: "http", chainType: "generic", chainId: 42161, url: process.env.LOCAL_RPC_URL ?? "http://127.0.0.1:8545" },
     lens: { type: "edr-simulated", chainType: "generic", chainId: 42161, hardfork: "cancun", allowUnlimitedContractSize: true },
     ...(process.env.ARBITRUM_FORK_RPC_URL
       ? {

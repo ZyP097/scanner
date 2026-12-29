@@ -12,7 +12,7 @@ abstract contract MockPools {
     mapping(address => mapping(address => uint256)) public reserve; // reserve[a][b] = cat a este in perechea a/b
     uint256 public feePpm;
     bool public fillHalf; // simuleaza un fond fara destula lichiditate: consuma doar jumatate
-    address public constant factory = address(0xFAC);
+    address public factory = address(0xFAC);
 
     error TooLittleReceived();
     error Expired();
@@ -20,6 +20,10 @@ abstract contract MockPools {
 
     function setPool(address a, address b, uint256 ra, uint256 rb) external {
         (reserve[a][b], reserve[b][a]) = (ra, rb);
+    }
+
+    function setFactory(address f) external {
+        factory = f;
     }
 
     function setFee(uint256 ppm) external {

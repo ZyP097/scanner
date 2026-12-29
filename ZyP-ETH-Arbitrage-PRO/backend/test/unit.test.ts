@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, describe, it } from "node:test";
+import { Analyzer, type GapEvent } from "../ai-analyzer/analyzer.js";
+import { evaluate, LogisticModel, wilson } from "../ai-analyzer/model.js";
+import { loadEnv } from "../config/env.js";
+import { defaultSettings, settingsSchema } from "../config/settings.js";
+import { opportunityId } from "../executor/request.js";
+import { liveChecklist } from "../executor/live-gate.js";
+import { loadNetwork } from "../config/network.js";
+import { Alerts } from "../monitoring/alerts.js";
+import { chain, impactBps, legCurve, marginBps, optimalInput, output, virtualReserves } from "../price-engine/amm.js";
+import { minOut } from "../profit-engine/profit.js";
+import { CircuitBreaker } from "../risk-manager/breaker.js";
+import { assess, type RiskContext } from "../risk-manager/risk.js";
+import { FailoverProvider } from "../rpc/client.js";
+import { findRoutes, strategyOf } from "../scanner/routes.js";
+import { Bus } from "../shared/events.js";
+import type { AiAnalysis, CostBreakdown, Leg, Pool, PoolState, Token } from "../shared/types.js";
+import { errorText, fromNumber, sleep, toNumber } from "../shared/util.js";
+
+const token = (symbol: string, n: number, decimals = 18): Token => ({ symbol, address: "0x" + String(n).padStart(40, "0"), decimals, feed: "0x" + "f".repeat(40), heartbeat: 90_000 });
+const WETH = token("WETH", 1), USDC = token("USDC", 2, 6), ARB = token("ARB", 3);
+const pool = (id: string, dex: Pool["dex"], a: Token, b: Token, liquidityUsd = 1e6): Pool => ({ id, dex, label: `${dex} ${id}`, token0: a, token1: b, liquidityUsd, feeTier: dex === "UNISWAP_V3" ? 500 : undefined });
+const state = (x: number, y: number, fee = 0.0005): PoolState => ({ x, y, feeXY: fee, feeYX: fee });
+
+describe("Motorul de pret", () => {
+  const A = pool("a", "UNISWAP_V3", WETH, USDC), B = pool("b", "CAMELOT_V3", WETH, USDC), sa = state(1_000, 1_565_000), sb = state(800, 1_240_000, 0.0001);
+  const legs: Leg[] = [{ pool: A, tokenIn: WETH, tokenOut: USDC }, { pool: B, tokenIn: USDC, tokenOut: WETH }], t = chain(legCurve(legs[0], sa), legCurve(legs[1], sb));
+  const direct = (x: number) => { const u = (0.9995 * x * sa.y) / (sa.x + 0.9995 * x); return (0.9999 * u * sb.x) / (sb.y + 0.9999 * u); };
+
+  it("formula compusa este egala cu schimburile facute pe rand", () => { for (const x of [0.001, 1, 25, 400]) assert.ok(Math.abs(output(t, x) - direct(x)) < 1e-9 * x); });
+  it("suma optima bate orice alta suma, dupa comisionul Aave", () => {
+    const fee = 0.0005, best = optimalInput(t, fee), profit = (x: number) => direct(x) - x * (1 + fee); assert.ok(best > 0 && profit(best) > 0);
+    for (let x = 0.05; x < 60; x *= 1.07) assert.ok(profit(best) >= profit(x) - 1e-12, `la ${x}`);
+  });
+  it("fara diferenta de pret nu propune nicio suma", () => { const flat = chain(legCurve(legs[0], state(1_000, 1_550_000)), legCurve(legs[1], state(800, 1_240_000))); assert.ok(marginBps(flat) < 0); assert.equal(optimalInput(flat, 0.0005), 0); });
+  it("o diferenta mai mica decat comisionul Aave nu este o ocazie", () => { const tiny = { a: 1.0003, b: 1, c: 0.001 }; assert.ok(marginBps(tiny) > 0); assert.equal(optimalInput(tiny, 0.0005), 0); });
+  it("impactul creste cu suma", () => { assert.ok(impactBps(t, 1) < impactBps(t, 10)); assert.ok(impactBps(t, 1e-9) < 1e-3); });
+  it("rezervele virtuale dau pretul din sqrtPriceX96", () => { const r = virtualReserves(BigInt(Math.round(Math.sqrt(1550e6 / 1e18) * 2 ** 96)), 10n ** 18n, 18, 6)!; assert.ok(Math.abs(r.y / r.x - 1550) < 0.01); assert.equal(virtualReserves(0n, 1n, 18, 6), null); });
+});
+
+describe("Traseele", () => {
+  const pools = [pool("u5", "UNISWAP_V3", WETH, USDC), pool("u30", "UNISWAP_V3", WETH, USDC), pool("c3", "CAMELOT_V3", WETH, USDC), pool("ua", "UNISWAP_V3", WETH, ARB), pool("ca", "CAMELOT_V3", ARB, USDC)];
+  const states = new Map([["u5", state(1_000, 1_550_000)], ["u30", state(500, 770_000, 0.003)], ["c3", state(300, 471_000, 0.0001)], ["ua", state(400, 6_200_000)], ["ca", state(3_000_000, 303_000)]]);
+  const routes = findRoutes(pools, states, [WETH, USDC], 0.0005, 10_000);
+  it("gaseste strategiile directa, inversa, cu mai multe fonduri si triunghiulara", () => { const s = new Set(routes.map((r) => r.route.strategy)); for (const x of ["DIRECT", "REVERSE", "MULTI_POOL", "TRIANGULAR"]) assert.ok(s.has(x as any), x); });
+  it("fiecare traseu este inchis, legat si nu trece de doua ori prin acelasi fond", () => {
+    for (const { route } of routes) { assert.equal(route.legs[0].tokenIn, route.asset); assert.equal(route.legs.at(-1)!.tokenOut, route.asset); route.legs.slice(1).forEach((l, i) => assert.equal(l.tokenIn, route.legs[i].tokenOut)); assert.equal(new Set(route.legs.map((l) => l.pool.id)).size, route.legs.length); }
+  });
+  it("cel mai bun traseu cumpara unde este ieftin si vinde unde este scump", () => { const best = routes.filter((r) => r.route.legs.length === 2 && r.route.asset === WETH)[0]; assert.equal(best.route.legs[0].pool.id, "c3"); assert.ok(best.netAfterLoanFee > 0); });
+  it("un fond fara stare este ignorat", () => { const s = new Map(states); s.delete("c3"); assert.ok(!findRoutes(pools, s, [WETH], 0.0005).some((r) => r.route.legs.some((l) => l.pool.id === "c3"))); });
+  it("sensul stabileste numele strategiei", () => { const l = (p: Pool): Leg => ({ pool: p, tokenIn: WETH, tokenOut: USDC }); assert.equal(strategyOf([l(pools[0]), l(pools[2])]), "DIRECT"); assert.equal(strategyOf([l(pools[2]), l(pools[0])]), "REVERSE"); });
+  it("identificatorul depinde de traseu, suma si bloc", () => { const r = routes[0].route; assert.equal(opportunityId(r, 5n, 1), opportunityId(r, 5n, 1)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 5n, 2)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 6n, 1)); });
+});
+
+describe("Sume exacte", () => {
+  it("minimul acceptat respecta mereu limita din contract", () => { for (let i = 0; i < 2_000; i++) { const q = BigInt(Math.floor(Math.random() * 1e15)) + 1n, m = minOut(q, 50); assert.ok(m <= q && m > 0n && m * 10_000n >= q * 9_950n); } });
+  it("conversiile nu inventeaza precizie", () => { assert.equal(fromNumber(1.5, 18), 1_500000000_000000000n); assert.equal(fromNumber(12.345678, 6), 12_345678n); assert.equal(fromNumber(-1, 18), 0n); assert.equal(fromNumber(NaN, 6), 0n); assert.equal(toNumber(1_500_000n, 6), 1.5); });
+});
+
+describe("AI Analyzer", () => {
+  it("fara date spune ca nu stie, nu inventeaza o probabilitate", () => { const p = new Analyzer(500).probability({ id: "x", asset: WETH, legs: [], strategy: "DIRECT" }, []); assert.equal(p.executionProbability, null); assert.match(p.method, /insuficiente/); });
+  const gap = (i: number, survived: boolean, margin: number): GapEvent => ({ id: String(i), startedAt: i, routeId: "r", dexes: "UNISWAP_V3", features: [Math.log1p(margin), 5, 2, 0, 0, 0, 3, 2], marginBps: margin, lifetimeMs: survived ? 2_000 : 200, survived, horizonMs: 500 });
+  const route = { id: "x", asset: WETH, strategy: "MULTI_POOL" as const, legs: [{ pool: pool("u", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }] };
+  it("cu putine date foloseste frecventa observata, cu interval de incredere", () => {
+    const a = new Analyzer(500); a.load(Array.from({ length: 40 }, (_, i) => gap(i, i % 4 === 0, 3))); const p = a.probability(route, gap(0, true, 3).features);
+    assert.equal(p.executionProbability, 0.25); assert.ok(p.probabilityInterval![0] < 0.25 && p.probabilityInterval![1] > 0.25); assert.match(p.method, /10 din 40/); assert.equal(a.report().status, "FRECVENTE OBSERVATE");
+  });
+  it("modelul invata o regula reala si o masoara pe date pe care nu le-a vazut", () => {
+    const a = new Analyzer(500), rnd = lcg(7), data = Array.from({ length: 1_200 }, (_, i) => { const m = rnd() * 40; return gap(i, rnd() < 1 / (1 + Math.exp(-(m - 20) / 4)), m); }); a.load(data);
+    assert.equal(a.report().status, "MODEL ACTIV"); assert.ok(a.metrics!.brier < a.metrics!.baselineBrier * 0.7); assert.ok(a.metrics!.auc! > 0.85);
+    assert.ok(a.probability(route, gap(0, true, 38).features).executionProbability! > 0.8); assert.ok(a.probability(route, gap(0, true, 2).features).executionProbability! < 0.2);
+  });
+  it("daca datele sunt zgomot, modelul nu este folosit", () => { const a = new Analyzer(500), rnd = lcg(11); a.load(Array.from({ length: 800 }, (_, i) => gap(i, rnd() < 0.5, rnd() * 40))); if (a.report().status === "MODEL ACTIV") assert.ok(a.metrics!.brier < a.metrics!.baselineBrier); assert.ok(Math.abs(a.probability(route, gap(0, true, 20).features).executionProbability! - 0.5) < 0.1); });
+  it("durata unei diferente se masoara o singura data, chiar daca apare pe mai multe trasee", () => {
+    const a = new Analyzer(500), e = (id: string, pools: string[], m: number) => ({ route: { id, asset: WETH, strategy: "DIRECT" as const, legs: pools.map((p) => ({ pool: pool(p, "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC })) }, marginBps: m, optimalAmount: 1, grossProfit: 0, netAfterLoanFee: 0 }), usd = () => 1550;
+    a.observeGaps([e("r1", ["a", "b"], 5), e("r2", ["a", "c"], 4)], usd, 0); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 300); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 700); a.observeGaps([], usd, 900);
+    assert.equal(a.closed.length, 1); assert.equal(a.closed[0].survived, true); assert.equal(a.closed[0].lifetimeMs, 900);
+    a.observeGaps([e("r1", ["a", "b"], 5)], usd, 1_000); a.observeGaps([], usd, 1_200); assert.equal(a.closed[1].survived, false);
+  });
+  it("AUC, Brier si intervalul Wilson au valorile cunoscute", () => { const m = evaluate([0.9, 0.8, 0.3, 0.1], [1, 1, 0, 0], 0.5); assert.equal(m.auc, 1); assert.ok(Math.abs(m.brier - 0.0375) < 1e-12); assert.equal(evaluate([0.5, 0.5], [1, 0], 0.5).auc, 0.5); const [lo, hi] = wilson(5, 10); assert.ok(Math.abs(lo - 0.2366) < 1e-3 && Math.abs(hi - 0.7634) < 1e-3); });
+  it("modelul poate fi explicat", () => { const m = new LogisticModel(["a", "b"]).train([[0, 1], [1, 1], [2, 1], [3, 1]], [0, 0, 1, 1]); assert.equal(m.explain([3, 1])[0].name, "a"); assert.ok(m.explain([3, 1])[0].effect > 0); });
+});
+function lcg(seed: number) { let s = seed; return () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296; }
+
+describe("Risk Manager", () => {
+  const costs = (o: Partial<CostBreakdown> = {}): CostBreakdown => ({ loanAmount: 1n, finalAmount: 2n, flashLoanFee: 0n, flashLoanFeeBps: 5, dexFeesUsd: 1, priceImpactBps: 10, slippageReserveUsd: 1, gasUnits: 1n, gasPriceWei: 20_000_000n, gasCostEth: 0, gasCostUsd: 0.02, infrastructureUsd: 0, mevExposureUsd: 0, grossProfitUsd: 5, netProfitUsd: 3, netProfitAsset: 1n, priceSource: "", ...o });
+  const ai = (o: Partial<AiAnalysis> = {}): AiAnalysis => ({ classification: "", executionProbability: 0.9, probabilityInterval: null, method: "", samples: 100, recommendation: "", anomalies: [], volatilityBpsPerMin: 2, survivalMs: { median: 1, samples: 1 }, ...o });
+  const route = { id: "r", asset: WETH, strategy: "DIRECT" as const, legs: [{ pool: pool("a", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }, { pool: pool("b", "CAMELOT_V3", WETH, USDC, 50_000), tokenIn: USDC, tokenOut: WETH }] };
+  const base = (): RiskContext => ({ mode: "LIVE", settings: defaultSettings(), route, costs: costs(), ai: ai(), loanUsd: 1_000, ageMs: 100, simulation: { ok: true, reason: null }, deviationsBps: [5, -20], sequencerUp: true, emergencyStop: false, breakerOpen: false, today: { gasUsd: 0, exposureUsd: 0 }, failedInARow: 0, pending: 0, states: new Map() });
+  it("aproba o oportunitate buna", () => { const r = assess(base()); assert.deepEqual(r.reasons, []); assert.equal(r.approved, true); assert.equal(Math.round(r.factors.reduce((a, f) => a + f.points, 0)), r.score); });
+  const cases: [string, string, Partial<RiskContext>][] = [
+    ["profit sub prag", "profit", { costs: costs({ netProfitUsd: 0.1 }) }], ["imprumut prea mare", "loan", { loanUsd: 30_000 }], ["impact prea mare", "impact", { costs: costs({ priceImpactBps: 150 }) }], ["gas prea scump", "gasPrice", { costs: costs({ gasPriceWei: 2_000_000_000n }) }],
+    ["buget de gas epuizat", "gasBudget", { today: { gasUsd: 4.99, exposureUsd: 0 } }], ["expunere zilnica depasita", "exposure", { today: { gasUsd: 0, exposureUsd: 249_500 } }], ["prea multe esecuri", "failures", { failedInARow: 3 }], ["tranzactie in asteptare", "pending", { pending: 1 }],
+    ["pret departe de Chainlink", "oracle", { deviationsBps: [0, 350] }], ["sequencer oprit", "sequencer", { sequencerUp: false }], ["sequencer necunoscut", "sequencer", { sequencerUp: null }], ["simulare esuata", "simulation", { simulation: { ok: false, reason: "InsufficientProfit" } }], ["oportunitate veche", "age", { ageMs: 5_000 }],
+    ["oprire de urgenta", "emergency", { emergencyStop: true }], ["siguranta declansata", "breaker", { breakerOpen: true }], ["anomalie de pret", "anomaly", { ai: ai({ anomalies: ["x"] }) }], ["sansa mica", "probability", { ai: ai({ executionProbability: 0.2 }) }], ["sansa necunoscuta in LIVE", "probability", { ai: ai({ executionProbability: null }) }],
+  ];
+  for (const [name, id, change] of cases) it(`respinge: ${name}`, () => { const r = assess({ ...base(), ...change }); assert.equal(r.approved, false); assert.ok(r.checks.find((c) => c.id === id && !c.ok), JSON.stringify(r.reasons)); });
+  it("respinge lichiditatea mica, tokenurile si DEX-urile neaprobate", () => {
+    const small = { ...route, legs: [route.legs[0], { ...route.legs[1], pool: pool("b", "CAMELOT_V3", WETH, USDC, 500) }] }; assert.ok(assess({ ...base(), route: small }).checks.find((c) => c.id === "liquidity" && !c.ok));
+    const s = settingsSchema.parse({ tokenWhitelist: ["WETH"], dexWhitelist: ["UNISWAP_V3"] }), r = assess({ ...base(), settings: s }); assert.ok(r.checks.find((c) => c.id === "tokens" && !c.ok)); assert.ok(r.checks.find((c) => c.id === "dexes" && !c.ok));
+  });
+  it("in simulare, lipsa datelor AI nu blocheaza", () => assert.equal(assess({ ...base(), mode: "SIMULATION", ai: ai({ executionProbability: null }) }).approved, true));
+  it("siguranta se declanseaza dupa esecuri la rand si nu se reface singura", () => { const b = new CircuitBreaker(new Bus(), () => 3); b.failure("a"); b.success(); b.failure("a"); b.failure("b"); assert.equal(b.open, false); b.failure("c"); assert.equal(b.open, true); b.success(); assert.equal(b.blocked, true); b.reset("admin"); assert.equal(b.blocked, false); });
+  it("maximele nu pot fi depasite din dashboard", () => { for (const bad of [{ maxLoanUsd: 1e9 }, { maxSlippageBps: 500 }, { minNetProfitUsd: 0 }, { maxFailedTransactions: 0 }]) assert.throws(() => settingsSchema.parse(bad)); });
+});
+
+describe("RPC Failure", () => {
+  const servers: ReturnType<typeof createServer>[] = [];
+  const fake = async (answer: (body: any, n: number) => { status?: number; body?: any; delay?: number }) => { let n = 0; const s = createServer(async (q: IncomingMessage, r) => { let d = ""; for await (const c of q) d += c; const b = JSON.parse(d), a = answer(b, ++n); if (a.delay) await sleep(a.delay); r.statusCode = a.status ?? 200; r.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, ...a.body })); }); await new Promise<void>((f) => s.listen(0, "127.0.0.1", f)); servers.push(s); return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, calls: () => n }; };
+  after(() => servers.forEach((s) => s.close()));
+  it("trece la urmatorul server la eroare HTTP, limita sau lipsa de raspuns", async () => {
+    const bad = await fake(() => ({ status: 429, body: {} })), slow = await fake(() => ({ delay: 2_000, body: { result: "0x1" } })), good = await fake(() => ({ body: { result: "0x2a" } })), p = new FailoverProvider([bad.url, slow.url, good.url], 42161, 300);
+    assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(bad.calls(), 1); const st = p.status(); assert.equal(st[0].ok, false); assert.equal(st[2].ok, true); p.destroy();
+  });
+  it("o tranzactie anulata de contract nu este tratata ca problema de server", async () => { const a = await fake(() => ({ body: { error: { code: 3, message: "execution reverted", data: "0x12345678" } } })), b = await fake(() => ({ body: { result: "0x1" } })), p = new FailoverProvider([a.url, b.url], 42161); await assert.rejects(p.send("eth_call", [{}, "latest"])); assert.equal(b.calls(), 0); p.destroy(); });
+  it("daca toate cad, spune asta in loc sa ramana agatat", async () => { const a = await fake(() => ({ status: 500, body: {} })), p = new FailoverProvider([a.url], 42161, 300); await assert.rejects(p.send("eth_blockNumber", []), /Toate serverele RPC au esuat/); p.destroy(); });
+  it("adresele cu chei nu apar in mesajele de eroare", () => assert.equal(errorText(new Error("nu raspunde https://rpc.example.com/v2/CHEIE-SECRETA acum")), "nu raspunde rpc.example.com acum"));
+});
+
+describe("Configurare si LIVE", () => {
+  it("LIVE nu se poate porni din variabile de mediu", () => { assert.throws(() => loadEnv({ EXECUTION_MODE: "LIVE" }), /LIVE nu se porneste/); assert.equal(loadEnv({}).EXECUTION_MODE, "SIMULATION"); assert.equal(loadEnv({}).LIVE_TRADING_ALLOWED, false); });
+  it("tokenul de administrator scurt este refuzat", () => assert.throws(() => loadEnv({ ADMIN_TOKEN: "scurt" }), /32/));
+  it("lista de verificari este plina de refuzuri cat timp nimic nu este pregatit", () => {
+    const items = liveChecklist({ env: loadEnv({}), net: loadNetwork("arbitrum", ""), settings: defaultSettings(), contract: null, wallet: null, addressChecks: null, lastSimulation: null, databaseOk: true, cacheOk: true, blocked: null });
+    assert.deepEqual(items.filter((i) => i.ok).map((i) => i.id).sort(), ["breaker", "services"]); for (const id of ["audit", "deployment", "wallet", "limits", "simulation", "addresses"]) assert.ok(items.some((i) => i.id === id && !i.ok), id);
+  });
+});
+
+describe("Alerte", () => {
+  it("trimite pe Telegram date reale, o singura data, si nu scapa tokenul in erori", async () => {
+    const got: any[] = [], s = createServer(async (q, r) => { let d = ""; for await (const c of q) d += c; got.push({ url: q.url, body: JSON.parse(d) }); r.end('{"ok":true}'); }); await new Promise<void>((f) => s.listen(0, "127.0.0.1", f));
+    const bus = new Bus(), a = new Alerts(bus, { ok: false } as any, () => defaultSettings(), "123:SECRET", "42", `http://127.0.0.1:${(s.address() as AddressInfo).port}`);
+    bus.notify("TRADE_EXECUTED", "info", "Arbitraj executat", { hash: "0xabc" }); bus.notify("TRADE_EXECUTED", "info", "Arbitraj executat", { hash: "0xabc" }); bus.notify("OPPORTUNITY_DETECTED", "info", "nu este in lista de notificat"); await sleep(400);
+    assert.equal(got.length, 1); assert.equal(got[0].body.chat_id, "42"); assert.match(got[0].body.text, /hash: 0xabc/); assert.equal(a.recent.length, 2); s.close(); s.closeAllConnections();
+    const down = new Alerts(bus, { ok: false } as any, () => defaultSettings(), "123:SECRET", "42", "http://127.0.0.1:1"); bus.notify("RPC_ERROR", "critical", "alt mesaj"); await sleep(300); assert.ok(down.telegram.lastError && !down.telegram.lastError.includes("SECRET"));
+  });
+});

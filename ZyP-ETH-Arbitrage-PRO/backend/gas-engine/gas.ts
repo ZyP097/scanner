@@ -10,13 +10,17 @@ export interface GasEstimate { units: bigint; l1Units: bigint; priceWei: bigint;
 export class GasEngine {
   private price = 0n;
   private at = 0;
+  /** Ora ultimului bloc citit; termenul limita al tranzactiilor se socoteste dupa ora retelei, nu doar dupa a noastra. */
+  blockTime = 0;
   private samples: { at: number; wei: bigint }[] = [];
 
   constructor(private readonly provider: FailoverProvider) {}
 
   async gasPrice(maxAgeMs = 2_000): Promise<bigint> {
     if (Date.now() - this.at > maxAgeMs) {
-      this.price = BigInt(await this.provider.send("eth_gasPrice", [])); this.at = Date.now();
+      // Arbitrum nu foloseste bacsisuri: se plateste exact baseFeePerGas al blocului
+      const block = await this.provider.send("eth_getBlockByNumber", ["latest", false]);
+      this.price = BigInt(block.baseFeePerGas ?? (await this.provider.send("eth_gasPrice", []))); this.blockTime = Number(block.timestamp); this.at = Date.now();
       this.samples.push({ at: this.at, wei: this.price }); if (this.samples.length > 600) this.samples.shift();
     }
     return this.price;
@@ -42,6 +46,6 @@ export class GasEngine {
   async estimate(to: string, data: string, executionGas: bigint): Promise<GasEstimate> {
     const [priceWei, l1Units] = await Promise.all([this.gasPrice(), this.l1Units(to, data)]);
     const units = executionGas + GasEngine.intrinsic(data) + l1Units;
-    return { units, l1Units, priceWei, costWei: units * priceWei, source: "eth_gasPrice si NodeInterface.gasEstimateL1Component" };
+    return { units, l1Units, priceWei, costWei: units * priceWei, source: "baseFeePerGas si NodeInterface.gasEstimateL1Component" };
   }
 }
