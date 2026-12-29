@@ -77,7 +77,7 @@ details div{font-size:14px}.w,#log div{padding:14px 0;border-top:1px solid var(-
 <script>
 {
 const $=i=>document.getElementById(i);
-const RPCS=["https://ethereum-rpc.publicnode.com","https://eth.drpc.org","https://1rpc.io/eth","https://rpc.mevblocker.io","https://mainnet.gateway.tenderly.co","https://eth.merkle.io","https://eth.api.onfinality.io/public"];
+const RPCS=["https://ethereum-rpc.publicnode.com","https://eth.drpc.org","https://rpc.mevblocker.io","https://mainnet.gateway.tenderly.co"];
 const WS=["wss://ethereum-rpc.publicnode.com","wss://eth.drpc.org"];
 const HUBS={a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48:10n**10n,dac17f958d2ee523a2206206994597c13d831ec7:10n**10n,"2260fac5e5542a773aa44fbcfedf7c193bc2c599":10n**7n}; // tokenuri de legatura: lichiditate minima (10.000 USD / 0,1 BTC)
 const WETH="c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",MC="ca11bde05977b3631167028862be2a173976ca11";
@@ -227,17 +227,21 @@ async function scan(){
     cs.sort((a,b)=>b.mar-a.mar);two.push(...cs.filter(c=>c.mar>0).slice(0,3));
     const top=(back)=>ps.map(p=>({p,back})).sort((a,b)=>keep(b)-keep(a))[0];
     m.buy=top(false);m.sell=top(true);
-    return{m,ps,top:cs[0]};
+    return{m,ps,cs,top:cs[0]};
   }).filter(r=>r.top);
-  for(const p of cross)if(p.rate&&p.x.buy&&p.y.buy)tri.push(route(p.y,[p.x.buy,{p,back:false},p.y.sell]),route(p.y,[p.y.buy,{p,back:true},p.x.sell]));
+  for(const p of cross)if(p.rate&&!(p.skip>n)&&p.x.buy&&p.y.buy)tri.push(route(p.y,[p.x.buy,{p,back:false},p.y.sell]),route(p.y,[p.y.buy,{p,back:true},p.x.sell]));
   const by=(a,b)=>b.mar-a.mar;tri.sort(by);
-  const cand=[...two.sort(by).slice(0,7),...tri.filter(c=>c.mar>0).slice(0,7)];
+  let cand=[...two.sort(by).slice(0,7),...tri.filter(c=>c.mar>0).slice(0,7)];
   const price=BigInt(block.baseFeePerGas)+BigInt(Math.round(Math.max(0,Number($("tip").value)||0)*1e9));
   if(cand.length){
     await evalSizes(cand.flatMap(c=>SIZES.map(x=>({c,x}))),tag);
     const more=cand.filter(c=>c.p>0n);
     if(more.length)await evalSizes(more.flatMap(c=>[60n,75n,85n,120n,140n,170n].map(k=>({c,x:c.x*k/100n}))),tag);
   }
+  // fond practic gol: pretul afisat arata bine, dar si suma cea mai buna pierde peste 2%
+  for(const c of cand)if(c.p===undefined||c.p<-c.x/50n){c.bad=true;if(c.legs.length===3)c.legs[1].p.skip=n+300}
+  cand=cand.filter(c=>!c.bad);tri=tri.filter(c=>!c.bad);
+  for(const r of rows)r.top=r.cs.find(c=>!c.bad)||r.top;
   for(const c of cand)if(c.p!==undefined)c.net=c.p-price*c.legs.reduce((g,l)=>g+legGas(l.p),100000n);
   const good=cand.filter(c=>c.net!==undefined).sort((a,b)=>a.net<b.net?1:-1),best=good[0];
   last=n;hist.blocks++;
