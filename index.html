@@ -56,7 +56,7 @@ details div{font-size:14px}.w,#log div,.f{padding:14px 0;border-top:1px solid va
 <div id="list" class="cards"><p>Aici apar tokenurile după pornire.</p></div>
 <h2>Alte trasee</h2><p>Prin două tokenuri la rând sau între fonduri care nu pornesc din moneda rețelei, de exemplu USDC → WETH → USDC.</p><div id="tri" class="cards"><p>Aici apar traseele după pornire.</p></div></section>
 <section id="age" hidden><h2>Agentul automat</h2>
-<p>Lucrează singur, chiar și cu iPadul închis. Urmărește mai multe rețele, își găsește singur schimburile și simulează fiecare ocazie până la capăt, cu taxe și gas. Nu are chei și nu face tranzacții.</p>
+<p>Lucrează singur, chiar și cu iPadul închis. Urmărește mai multe rețele, își găsește singur schimburile și simulează fiecare ocazie până la capăt, cu taxe și gas. O rulare din două caută în fondurile mici, unde se uită mai puțini boți. Nu are chei și nu face tranzacții.</p>
 <p id="amsg" role="status">Se încarcă…</p>
 <h2>Rețelele, de la cea mai bună</h2>
 <p>Contează cât au rezistat ocaziile. Cele care dispar în mai puțin de o secundă sunt luate de boți foarte rapizi. Cele care țin 3 secunde sau mai mult ar putea fi prinse și de un bot obișnuit.</p>
@@ -88,8 +88,8 @@ details div{font-size:14px}.w,#log div,.f{padding:14px 0;border-top:1px solid va
 <p>Un câștig pe hârtie nu înseamnă câștig sigur: alți boți pot lua ocazia înaintea ta.</p></section>
 </main>
 <script type="module">
-import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=16";
-import {NETS} from "./nets.js?v=16";
+import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=17";
+import {NETS} from "./nets.js?v=17";
 const $=i=>document.getElementById(i),DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
 const INFO={...NETS,eth:{main:true,name:"Ethereum"}};
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -101,7 +101,7 @@ const money=d=>{const c=d*100;return Math.abs(c)>=100?d.toLocaleString("ro-RO",{
 const secs=ms=>(ms/1000).toLocaleString("ro-RO",{maximumFractionDigits:1})+" s",wei=v=>Number(v)/1e18;
 function el(tag,txt,cls){const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e}
 function row(l,v,sm,cls){const d=el("div",null,"w"),b=el("strong",v,cls);if(sm)b.append(el("small",sm));d.append(el("span",l),b);return d}
-const empty=()=>({v:4,looks:0,plus:0,held:0,max:null,log:[],nets:[]});
+const empty=()=>({v:5,looks:0,plus:0,held:0,max:null,log:[],nets:[]});
 
 // ---------- rezultatele agentului ----------
 let AG=null;
@@ -129,7 +129,7 @@ function choices(){
   $("net").replaceChildren(...l.map(k=>{const o=el("option",INFO[k].name);o.value=k;return o}));$("net").value=net;
 }
 function select(k){
-  net=k;put("arb-net",k);G=engines[k]||null;hist=get("arb-hist-"+k,null);if(hist?.v!==4)hist=empty();
+  net=k;put("arb-net",k);G=engines[k]||null;hist=get("arb-hist-"+k,null);if(hist?.v!==5)hist=empty();
   custom=get(k==="eth"?"arb-tokens":"arb-tokens-"+k,[]).filter(a=>/^[0-9a-f]{40}$/.test(a));open_=new Set();$("net").value=k;
   $("best").textContent="fără date";$("cents").textContent="";$("info").textContent="Apasă Pornește. Este doar simulare, nu se trimite nimic.";
   $("list").replaceChildren(el("p","Aici apar tokenurile după pornire."));$("tri").replaceChildren(el("p","Aici apar traseele după pornire."));

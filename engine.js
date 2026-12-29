@@ -83,6 +83,7 @@ export const host=u=>{try{return new URL(u).host}catch{return"adresă greșită"
 const KIND={v2:0,v3:1,cl:1,alg:1,sol:2,cam:2,v4:3},GAS={v2:62000,cam:75000,sol:90000,v3:95000,cl:105000,alg:125000,v4:85000},BASEGAS=32000;
 const pctName=f=>` ${(f*100).toLocaleString("ro-RO",{maximumFractionDigits:3})}%`;
 
+const SWAPS=["0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f","0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822","0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67","0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83","0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf75b","0x121cb44ee54098b1a04743c487e7460d8dd429b27f88b1f4d4767396e1a59f79"]; // evenimentul de schimb: V4, V2, V3, PancakeSwap V3, Solidly, Algebra
 export function createEngine(chain){ // cheie din CHAINS sau o configurare proprie: {id,name,sym,weth,rpcs,v4}
   const C=typeof chain==="string"?CHAINS[chain]:{bn:[MC,"42cbb15c"],tip:0n,block:1000,every:300,hold:0,rpcs:[],dex:[],hubs:[],tokens:[],usd:"",auto:true,...chain},ETH={t:C.weth,dec:18,sym:C.sym||"ETH"};
   const G={chain:C,tag:"latest",url:null,ranked:[],servers:[],markets:null,cross:[],last:0,head:0,px:0,stat:{reads:0,stale:0},price:0n,l1:0n,spread:1};
@@ -318,6 +319,18 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       G.markets=G.markets.filter(m=>keep.has(m));G.cross=G.cross.filter(p=>keep.has(p.x)&&keep.has(p.y));
     }
   };
+  // fondurile in care s-a tranzactionat in ultimele ore, citite direct din retea (prin sondaj): si cele mici, pe care listele publice nu le arata
+  G.active=async({hours=12,windows=150,ms=4000,max=4000}={})=>{
+    const n=Number(await rpc("eth_blockNumber")),span=Math.max(1,Math.round(ms/C.block)),back=Math.min(n-span-1,Math.round(hours*3.6e6/C.block)),h=x=>"0x"+x.toString(16),seen=new Map();let bad=0;
+    await Promise.all(Array.from({length:windows},async(_,i)=>{
+      const a=n-span-Math.round(back*(i+.5)/windows);
+      try{for(const l of await rpc("eth_getLogs",[{fromBlock:h(a),toBlock:h(a+span-1),topics:[SWAPS]}])){
+        const v4=l.topics[0]===SWAPS[0];if(v4&&l.address.toLowerCase().slice(2)!==C.v4?.pm)continue;
+        const id=(v4?l.topics[1]:l.address).slice(2).toLowerCase();seen.set(id,(seen.get(id)||0)+1);
+      }}catch{bad++}
+    }));
+    return{bad,windows,total:seen.size,list:[...seen].sort((a,b)=>b[1]-a[1]).slice(0,max).map(([a])=>({a,n:a.length===64?"uniswap v4":"fond"}))};
+  };
   G.usd=()=>{const m=C.usd&&G.markets?.find(m=>m.t===C.usd);return m?mid(m):G.px};
   // ---------- fonduri gasite dupa adresa, indiferent de DEX ----------
   // Afla singur tipul fiecaruia, apoi il probeaza cu un dus-intors simulat: asa stim taxa reala si ca se poate vinde inapoi.
@@ -329,6 +342,10 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     const r=await multi(plain.flatMap(o=>Q.map(d=>[o.a,d])),"latest",160),keys=await multi(four.map(o=>[C.v4.posm,"86b6be7d"+o.a.slice(0,50).padEnd(64,"0")]));
     const raw=[...plain.map((o,i)=>{const [t0,t1,s0,liq,fee,gs,rs,st]=r.slice(i*8,i*8+8);return{o,t0:adr(t0),t1:adr(t1),s0,liq,fee,gs,rs,st}}),
       ...four.map((o,i)=>{const k=keys[i];return k&&k.length>=320&&word(k,1)?{o,v4:true,t0:k.slice(24,64),t1:k.slice(88,128),k:Number(word(k,2)),sp:Number(word(k,3)&0xffffffn),hooks:k.slice(280,320)}:{o}})].filter(q=>q.t0&&q.t1&&q.t0!==q.t1);
+    if(G.wide)for(let k=0;k<4;k++){ // tokenurile cu un singur fond nu pot inchide un traseu
+      const deg=new Map();for(const q of raw)for(const t of [q.t0,q.t1])deg.set(t,(deg.get(t)||0)+1);
+      const keep=raw.filter(q=>[q.t0,q.t1].every(t=>isN(t)||deg.get(t)>1||(G.markets||[]).some(m=>m.t===t)));if(keep.length===raw.length)break;raw.splice(0,raw.length,...keep);
+    }
     // tokenuri
     const tok=new Map((G.markets||[]).map(m=>[m.t,m])),need=[...new Set(raw.flatMap(q=>[q.t0,q.t1]))].filter(t=>!isN(t)&&!tok.has(t));
     const meta=await multi(need.flatMap(t=>[[t,"95d89b41"],[t,"313ce567"]]));
@@ -355,7 +372,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       ps.push(p);
     }
     await read(ps,"latest");
-    const min=3000/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
+    const min=(G.wide?500:3000)/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
     for(const p of nat){p.y.pools.push(p)}
     const crs=await proof(ps.filter(p=>{
       if(p.x===ETH)return false;
@@ -409,7 +426,8 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
         for(const x of xs){
           const [out,g,start,...mids]=Array.from({length:6},()=>word(h,o++));if(!out)continue;
           learn(c.legs,start,mids);
-          const gas=g+BigInt(BASEGAS),win=c.pre?BigInt(Math.round(Number(out-start)/unit)):out-start,net=win-gas*G.price-G.l1;
+          const gas=g+BigInt(BASEGAS),a=Number(out-start)/unit,b=Number(x)*(Number(out)/Number(start)-1), // a doua socoteala, fara pret: cat la suta a crescut suma platita
+            win=c.pre?BigInt(Math.round(a>0?Math.min(a,b):a)):out-start,net=win-gas*G.price-G.l1;
           if(!best||net>best.net)best={net,x,gas,out,start};
         }
         c.sim=best;
@@ -512,14 +530,15 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     const t0=performance.now(),pools=G.pools(),[st]=await Promise.all([read(pools,G.tag,true),gasPrice(tip)]),now=Date.now();
     G.stat.reads++;G.head=Math.max(G.head,st.n);if(st.n&&st.n<G.last){G.stat.stale++;return null} // server ramas in urma
     const sig=st.raw.slice(1).join(),same=sig===old;let pick,r=current;
-    if(same){if(!todo.length)return null;pick=todo.splice(0,8)} // nimic nou: mai trecem prin cele ramase
+    const many=G.wide?64:8; // cautare larga: mai multe trasee deodata, mai rar
+    if(same){if(!todo.length)return null;pick=todo.splice(0,many)} // nimic nou: mai trecem prin cele ramase
     else{
       if(st.raw.slice(1).every(x=>!x))throw Error("serverul nu a trimis prețuri");
       old=sig;G.last=st.n;st.apply();r=current=routes();
       const uses=new Map();todo=[]; // cel mult 3 trasee prin acelasi fond, ca un fond ciudat sa nu ocupe toate locurile
-      for(const c of r.hits){if(todo.length>=60)break;if(c.legs.some(l=>(uses.get(l.p)||0)>=3))continue;for(const l of c.legs)uses.set(l.p,(uses.get(l.p)||0)+1);todo.push(c)}
-      pick=todo.splice(0,8);
-      if(full||now-lastFull>10000){lastFull=now;const k=new Set(pick.map(c=>c.key));pick=[...pick,...[...r.rows.slice(0,4).map(x=>x.top),...r.tri.slice(0,3)].filter(c=>!k.has(c.key))].slice(0,10)}
+      for(const c of r.hits){if(todo.length>=(G.wide?256:60))break;if(c.legs.some(l=>(uses.get(l.p)||0)>=3))continue;for(const l of c.legs)uses.set(l.p,(uses.get(l.p)||0)+1);todo.push(c)}
+      pick=todo.splice(0,many);
+      if(full||now-lastFull>10000){lastFull=now;const k=new Set(pick.map(c=>c.key));pick=[...pick,...[...r.rows.slice(0,4).map(x=>x.top),...r.tri.slice(0,3)].filter(c=>!k.has(c.key))].slice(0,many+2)}
     }
     if(pick.length&&G.simOK!==false)await G.simulate(pick.map(c=>({c,xs:sizes(c)})));
     if(ghosts.size>3000)for(const [k,g] of ghosts)if(g.until<now)ghosts.delete(k);
@@ -536,7 +555,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   };
   // Cat rezista ocazia: aceeasi suma, acelasi traseu, simulata din nou dupa hold/2, hold, 2x, 4x... pe serverele cunoscute.
   G.track=async(c,at=Date.now())=>{
-    const res={ms:0,after:null,at:{}},steps=[...new Set([C.hold/2,C.hold,1000,2000,3000,5000,10000,20000,40000].filter(t=>t>=C.hold/2))].sort((a,b)=>a-b);
+    const res={ms:0,after:null,at:{}},steps=[...new Set([C.hold/2,C.hold,1000,2000,3000,5000,10000,20000,40000,...(G.wide?[90000,180000]:[])].filter(t=>t>=C.hold/2))].sort((a,b)=>a-b);
     for(const k of steps){
       await wait(at+k-Date.now());
       const o={c:{legs:c.legs,pre:c.pre},xs:[c.x]};let net=null;
