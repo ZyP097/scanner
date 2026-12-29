@@ -1,0 +1,13 @@
+node_modules/
+artifacts/
+cache/
+coverage/
+types/
+dist/
+.next/
+out/
+.env
+.env.*
+!.env.example
+*.log
+backups/
