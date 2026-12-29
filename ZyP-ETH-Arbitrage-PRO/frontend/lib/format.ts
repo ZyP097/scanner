@@ -8,6 +8,8 @@ export const usd = (v: number | null | undefined, sign = false) => {
   return minus(`${sign && v > 0 ? "+" : ""}${nf(d).format(v)} $`);
 };
 export const num = (v: number | null | undefined, max = 0) => (v === null || v === undefined ? "necunoscut" : minus(nf(0, max).format(v)));
+/** Pretul unui token: mereu acelasi numar de zecimale, ca valorile sa se poata compara pe coloana. */
+export const quote = (v: number) => nf(v < 10 ? 5 : 2).format(v);
 /** Numaratoare corecta in romana: o observație, 5 observații, 200 de observații. */
 export const count = (n: number, one: string, many: string) => { const r = n % 100; return n === 1 ? `1 ${one}` : `${num(n)} ${n !== 0 && (r === 0 || r >= 20) ? "de " : ""}${many}`; };
 export const compact = (v: number | null | undefined) => (v === null || v === undefined ? "necunoscut" : v >= 1e6 ? `${nf(0, 1).format(v / 1e6)} mil. $` : v >= 1e4 ? `${nf(0).format(v / 1e3)} mii $` : `${nf(0).format(v)} $`);

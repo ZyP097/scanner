@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -p 3000",
     "check": "tsc --noEmit",
-    "build:static": "STATIC_EXPORT=1 next build"
+    "build:static": "STATIC_EXPORT=1 next build",
+    "build:public": "STATIC_EXPORT=1 BASE_PATH=/scanner/pro NEXT_PUBLIC_SNAPSHOT_URL=https://raw.githubusercontent.com/ZyP097/scanner/pro-data next build"
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.1",

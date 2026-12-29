@@ -3,11 +3,11 @@ import { useState } from "react";
 import { NetBar, Ruler } from "@/components/Ruler";
 import { Empty, Note, Panel, Signed } from "@/components/ui";
 import { useData } from "@/lib/data";
-import { ago, amount, compact, num, pct, STRATEGY, usd } from "@/lib/format";
+import { ago, amount, compact, num, pct, quote, STRATEGY, usd } from "@/lib/format";
 import type { MarketRow } from "@/lib/types";
 
 const WORD: Record<string, string> = { PROFITABILA: "Peste prag", "SUB PRAG": "Câștig prea mic", "SUB COST": "Sub cost" };
-const price = (v: number | null) => (v === null ? "nu se aplică" : num(v, v < 10 ? 5 : 2)), risk = (v: number | null) => (v === null ? "neevaluat" : `risc ${v} din 100`);
+const price = (v: number | null) => (v === null ? "nu se aplică" : quote(v)), risk = (v: number | null) => (v === null ? "neevaluat" : `risc ${v} din 100`);
 
 export default function Scanner() {
   const { market, now, overview, source } = useData(), [filter, setFilter] = useState("toate"), [open, setOpen] = useState<string | null>(null);
