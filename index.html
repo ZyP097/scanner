@@ -88,8 +88,8 @@ details div{font-size:14px}.w,#log div,.f{padding:14px 0;border-top:1px solid va
 <p>Un câștig pe hârtie nu înseamnă câștig sigur: alți boți pot lua ocazia înaintea ta.</p></section>
 </main>
 <script type="module">
-import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=17";
-import {NETS} from "./nets.js?v=17";
+import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=18";
+import {NETS} from "./nets.js?v=18";
 const $=i=>document.getElementById(i),DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
 const INFO={...NETS,eth:{main:true,name:"Ethereum"}};
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -240,7 +240,7 @@ $("go").onclick=()=>on?stop():start();
 // ---------- fila Agent ----------
 function find(o,d){
   const c=d.chains[o.chain]||{},u=c.usd||0,e=el("div",o.path,"f");
-  e.append(el("small",`${INFO[o.chain]?.name||o.chain}, ${when(o.at)}, sumă ${money(o.x*u)}, câștig ${money(o.net*u)}, ${lasted(o.ms)}${o.win?.bot?`. Luată de alt bot după ${secs(o.win.ms)}, care a plătit ${money(o.win.tip*u)} în plus ca să fie primul`:""}`));return e;
+  e.append(el("small",`${INFO[o.chain]?.name||o.chain}, ${when(o.at)}, sumă ${money(o.x*u)}, câștig ${money(o.net*u)}, ${lasted(o.ms)}${o.win?.bot?`. Luată de alt bot după ${secs(o.win.ms)}, care ${o.win.got==null?`a plătit ${money(o.win.tip*u)} în plus ca să fie primul`:`a rămas cu ${money(o.win.got*u)} și a plătit ${money(o.win.fee*u)} gas`}`:""}`));return e;
 }
 async function agent(fresh){
   $("amsg").textContent="Se încarcă…";

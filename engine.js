@@ -83,6 +83,7 @@ export const host=u=>{try{return new URL(u).host}catch{return"adresă greșită"
 const KIND={v2:0,v3:1,cl:1,alg:1,sol:2,cam:2,v4:3},GAS={v2:62000,cam:75000,sol:90000,v3:95000,cl:105000,alg:125000,v4:85000},BASEGAS=32000;
 const pctName=f=>` ${(f*100).toLocaleString("ro-RO",{maximumFractionDigits:3})}%`;
 
+const MOVE="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",WRAP="0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c",UNWRAP="0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65"; // Transfer, Deposit, Withdrawal
 const SWAPS=["0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f","0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822","0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67","0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83","0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf75b","0x121cb44ee54098b1a04743c487e7460d8dd429b27f88b1f4d4767396e1a59f79"]; // evenimentul de schimb: V4, V2, V3, PancakeSwap V3, Solidly, Algebra
 export function createEngine(chain){ // cheie din CHAINS sau o configurare proprie: {id,name,sym,weth,rpcs,v4}
   const C=typeof chain==="string"?CHAINS[chain]:{bn:[MC,"42cbb15c"],tip:0n,block:1000,every:300,hold:0,rpcs:[],dex:[],hubs:[],tokens:[],usd:"",auto:true,...chain},ETH={t:C.weth,dec:18,sym:C.sym||"ETH"};
@@ -570,21 +571,43 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     }
     return res;
   };
-  // Cine a luat ocazia vazuta la blocul n: prima tranzactie care a trecut prin cel putin doua dintre fondurile traseului.
-  // tip = cat a platit peste gasul obisnuit ca sa fie pusa inainte
+  // Cine a luat ocazia vazuta la blocul n. Nu ajunge ca o tranzactie sa treaca prin aceleasi fonduri: socotim din transferuri
+  // cu cat a ramas expeditorul (got, dupa gas) si o credem doar daca a castigat macar un sfert din ce vedeam noi.
+  // fee = tot ce a platit pe gas, tip = cat a platit peste gasul obisnuit
   G.winner=async(c,n)=>{
     if(G.tag==="pending"||!n)return null;
     const h=x=>"0x"+x.toString(16),span=Math.ceil(3000/C.block),head=Math.max(G.head,Number(await rpc("eth_blockNumber",[],true)));if(head<=n)return null;
     const logs=await rpc("eth_getLogs",[{fromBlock:h(n+1),toBlock:h(Math.min(head,n+span)),address:[...new Set(c.legs.map(l=>"0x"+l.p.a))]}],true),txs=new Map();
     for(const g of logs){
       const l=c.legs.find(({p})=>g.address.toLowerCase()==="0x"+p.a&&(p.t!=="v4"||g.topics[1]==="0x"+p.id));if(!l)continue;
-      const t=txs.get(g.transactionHash)||{h:g.transactionHash,n:Number(g.blockNumber),i:Number(g.transactionIndex),pools:new Set()};t.pools.add(l.p);txs.set(t.h,t);
+      const t=txs.get(g.transactionHash)||{h:g.transactionHash,n:Number(g.blockNumber),i:Number(g.transactionIndex)};txs.set(t.h,t);
     }
-    const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),w=all.find(t=>t.pools.size>1);
-    if(!w)return{bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
-    const [rc,b]=await Promise.all([rpc("eth_getTransactionReceipt",[w.h],true),rpc("eth_getBlockByNumber",[h(w.n),false],true)]);
-    return{bot:true,ms:(w.n-n)*C.block,tip:Number((BigInt(rc.effectiveGasPrice)-BigInt(b.baseFeePerGas||0))*BigInt(rc.gasUsed))/1e18,pos:w.i,tx:w.h};
+    const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),want=Number(c.net)/1e18,none={bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
+    for(const t of all.slice(0,10)){
+      const rc=await rpc("eth_getTransactionReceipt",[t.h],true),who=[...new Set([rc.from,rc.to].filter(Boolean).map(a=>a.toLowerCase().slice(2)))];
+      let got=gained(rc,who);if(got<want*.25)continue;
+      const [b,...bal]=await Promise.all([rpc("eth_getBlockByNumber",[h(t.n),false],true),...who.flatMap(a=>[t.n-1,t.n].map(k=>rpc("eth_getBalance",["0x"+a,h(k)],true)))]);
+      for(let k=0;k<bal.length;k+=2)got+=Number(BigInt(bal[k+1])-BigInt(bal[k]))/1e18; // aici intra si gasul, si ce a platit direct in moneda retelei
+      if(got<want*.25)continue;
+      const g=BigInt(rc.gasUsed),pr=BigInt(rc.effectiveGasPrice);
+      return{bot:true,ms:(t.n-n)*C.block,got,fee:Number(pr*g+BigInt(rc.l1Fee||0))/1e18,tip:Number((pr-BigInt(b.baseFeePerGas||0))*g)/1e18,pos:t.i,tx:t.h};
+    }
+    return none;
   };
+  function gained(rc,who){ // ce a intrat minus ce a iesit din conturile botului, in moneda retelei, la pretul de acum
+    const by=new Map(G.markets.map(m=>[m.t,m])),wl=rc.logs.filter(l=>l.address.toLowerCase().slice(2)===C.weth),mint=wl.some(l=>l.topics[0]===MOVE&&l.topics.length===3&&(/^0x0+$/.test(l.topics[1])||/^0x0+$/.test(l.topics[2])));let s=0;
+    for(const l of rc.logs){
+      const t=l.address.toLowerCase().slice(2),ad=i=>(l.topics[i]||"").slice(26).toLowerCase();let d=0;
+      if(l.topics[0]===MOVE&&l.topics.length===3)d=(who.includes(ad(2))?1:0)-(who.includes(ad(1))?1:0);
+      else if(t===C.weth&&!mint&&l.topics.length===2&&who.includes(ad(1)))d=l.topics[0]===WRAP?1:l.topics[0]===UNWRAP?-1:0; // impachetarea monedei nu apare ca transfer
+      if(!d||l.data.length<66)continue;
+      const v=Number(BigInt(l.data.slice(0,66)));if(t===C.weth){s+=d*v/1e18;continue}
+      const m=by.get(t),q=m&&mid(m);if(q)s+=d*v/10**m.dec/q;
+    }
+    return s;
+  }
+  // la cate milisecunde dupa crearea blocului stiam deja rezultatul (doar unde blocul are ora exacta, ca pe BNB Chain)
+  G.lag=async(n,at)=>{const b=await rpc("eth_getBlockByNumber",["0x"+n.toString(16),false],true),t=Number(b.milliTimestamp||0);return t?at-t:null};
   // test: dus-intors prin acelasi fond, pe fiecare tip de DEX; trebuie sa ramana suma minus doua taxe
   G.selftest=async()=>{
     const out={};
