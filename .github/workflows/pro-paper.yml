@@ -7,9 +7,6 @@ on:
   workflow_dispatch:
     inputs:
       minutes: { description: "Cate minute", default: "20" }
-  push:
-    branches: [pro]
-    paths: [".github/workflows/pro-paper.yml"]
 permissions:
   contents: write
 concurrency:

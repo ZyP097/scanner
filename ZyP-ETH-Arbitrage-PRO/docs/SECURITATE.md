@@ -12,10 +12,11 @@ Stare la 29 decembrie 2026. Acesta este un raport **intern**, scris de cel care 
 | Teste ale motorului | 72 trecute: 58 de logică, 14 cap-coadă cu tranzacții pe o rețea locală |
 | Acoperirea contractelor | 91% din linii în total, 94% în contractul principal |
 | Analiză statică (Slither 0.11.6) | 20 de constatări, toate analizate, niciuna deschisă |
-| Dependințe care ajung pe server | Nicio vulnerabilitate cunoscută (`npm audit`) |
+| Dependințe care ajung pe server | Nicio vulnerabilitate cunoscută (`npm audit --omit=dev`) |
+| Unelte de compilare și testare | 12 avertismente, toate din `zod`, `glob` și `minimatch`, folosite de Hardhat și Mocha. Nu ajung pe server |
 | Audit extern | **Nu s-a făcut** |
 
-Toate se refac automat la fiecare schimbare a codului (GitHub Actions). Fuzz înseamnă 1.000 de rulări pentru fiecare proprietate; invarianții sunt verificați pe 64 de secvențe a câte 64 de apeluri.
+Testele, acoperirea, analiza statică și verificarea dependințelor se refac automat la fiecare schimbare a codului (GitHub Actions). Fuzz înseamnă 1.000 de rulări pentru fiecare proprietate; invarianții sunt verificați pe 64 de secvențe a câte 64 de apeluri.
 
 ## În cine avem încredere
 

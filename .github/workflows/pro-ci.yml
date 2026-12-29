@@ -1,8 +1,8 @@
 name: ZyP PRO
 on:
   push:
-    branches: [pro, main]
-    paths: ["ZyP-ETH-Arbitrage-PRO/**", ".github/workflows/pro-ci.yml"]
+    branches: [main]
+    paths: ["ZyP-ETH-Arbitrage-PRO/**", "!ZyP-ETH-Arbitrage-PRO/**.md", ".github/workflows/pro-ci.yml"]
   workflow_dispatch:
 permissions:
   contents: read
