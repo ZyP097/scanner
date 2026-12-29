@@ -85,7 +85,7 @@ const pctName=f=>` ${(f*100).toLocaleString("ro-RO",{maximumFractionDigits:3})}%
 
 export function createEngine(chainKey){
   const C=CHAINS[chainKey],ETH={t:C.weth,dec:18,sym:"ETH"};
-  const G={chain:C,tag:"latest",url:null,ranked:[],servers:[],markets:null,cross:[],last:0,stat:{reads:0,stale:0},price:0n,l1:0n,spread:1};
+  const G={chain:C,tag:"latest",url:null,ranked:[],servers:[],markets:null,cross:[],last:0,head:0,stat:{reads:0,stale:0},price:0n,l1:0n,spread:1};
   // ---------- servere ----------
   async function send(method,params,u,ms=8000){
     const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
@@ -105,9 +105,10 @@ export function createEngine(chainKey){
       let err;
       for(let round=0;round<3;round++){
         const now=Date.now(),all=own?G.ranked.filter(s=>s.own):G.ranked,ok=all.filter(s=>!(s.off>now)),l=ok.length?ok:all.length?all:G.ranked;
-        const first=turn++%Math.min(l.length,G.spread);
+        const first=own?0:turn++%Math.min(l.length,G.spread);
         for(const s of [l[first],...l.filter((_,i)=>i!==first)])try{const t=performance.now(),r=await send(method,params,s.u);s.bad=0;if(info){info.s=s;info.t=performance.now();info.ms=info.t-t}return r}catch(e){
           if(/out of gas|revert/i.test(e.message))throw e;
+          if(/not found|unknown block|header|beyond|future/i.test(e.message)){err=e;continue} // nu are inca blocul cerut
           s.bad=(s.bad||0)+1;s.off=Date.now()+Math.min(60000,400*2**s.bad);err=e;
         }
         await wait(300);
@@ -412,7 +413,7 @@ export function createEngine(chainKey){
   // o scanare; null daca nu s-a schimbat nimic. full: simuleaza mereu primele trasee (pentru afisare)
   G.scan=async({tip=10n**9n,full=false}={})=>{
     const t0=performance.now(),pools=G.pools(),[st]=await Promise.all([read(pools,G.tag,true),gasPrice(tip)]);
-    G.stat.reads++;if(st.n&&st.n<G.last){G.stat.stale++;return null} // server ramas in urma
+    G.stat.reads++;G.head=Math.max(G.head,st.n);if(st.n&&st.n<G.last){G.stat.stale++;return null} // server ramas in urma
     const sig=st.raw.slice(1).join();if(sig===old)return null;
     if(st.raw.slice(1).every(x=>!x))throw Error("serverul nu a trimis prețuri");
     old=sig;G.last=st.n;st.apply();
@@ -438,7 +439,10 @@ export function createEngine(chainKey){
     for(const k of [.5,1,2,4,8,16]){
       await wait(at+C.hold*k-Date.now());
       const o={c:{legs:c.legs,pre:c.pre},xs:[c.x]};let net=null;
-      try{await G.simulate([o],G.tag,true);net=o.c.sim?o.c.sim.net:-c.x/100n}catch{break}
+      try{
+        let tag=G.tag; // cere explicit cel mai nou bloc vazut, ca un server ramas in urma sa nu arate o ocazie deja disparuta
+        if(tag==="latest"){G.head=Math.max(G.head,Number(await rpc("eth_blockNumber",[],true)));tag="0x"+G.head.toString(16)}
+        await G.simulate([o],tag,true);net=o.c.sim?o.c.sim.net:-c.x/100n}catch{break}
       if(k===1||(res.after===null&&net<=0n))res.after=net;
       if(net<=0n)break;
       res.ms=C.hold*k;

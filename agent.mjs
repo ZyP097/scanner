@@ -2,7 +2,7 @@
 // Nu are chei, nu semneaza si nu trimite tranzactii: totul este simulat.
 import fs from "node:fs";
 import {CHAINS,createEngine,pathText,host} from "./engine.js";
-const NETS=["base","op","arb"],VERSION=3;
+const NETS=["base","op","arb"],VERSION=4;
 const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),end=Date.now()+minutes*60000;
 let db={};try{db=JSON.parse(fs.readFileSync(file,"utf8"))}catch{}
 if(db.v!==VERSION)db={v:VERSION,since:Date.now(),runs:0,chains:Object.fromEntries(NETS.map(k=>[k,{tokens:db.chains?.[k]?.tokens||[]}])),finds:[]};
@@ -45,7 +45,7 @@ async function uniswapList(){
 }
 async function watch(key,more,known=[]){
   const G=createEngine(key),C=G.chain,s=db.chains[key]??={};
-  for(const k of ["looks","changes","plus","held","sum","min"])s[k]??=0;s.best??=null;s.lastErr=null;
+  for(const k of ["looks","changes","plus","held","sum","all","min"])s[k]??=0;s.best??=null;s.lastErr=null;
   const open=new Map(),tracks=[];let started=0,fails=0;
   while(Date.now()<end){
     const t=Date.now();
@@ -67,7 +67,7 @@ async function watch(key,more,known=[]){
         for(const [k,c] of now){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
           const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
           open.set(k,pools);if(dup)continue;
-          s.plus++;const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
+          s.plus++;s.all+=eth(c.net);const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
           tracks.push(G.track(c,r.at).then(v=>{f.ms=v.ms;f.after=v.after===null?null:eth(v.after);if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}}).catch(()=>{}));
         }
       }
