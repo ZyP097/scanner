@@ -1,6 +1,7 @@
 // Unelte comune: un client RPC peste mai multe servere publice Arbitrum. Numai citire: nicio cheie, nicio semnatura, nicio tranzactie.
 import { createRequire } from "node:module";
 import { gzipSync } from "node:zlib";
+import { appendFileSync } from "node:fs";
 const require = createRequire(new URL("../ZyP-ETH-Arbitrage-PRO/package.json", import.meta.url));
 export const { ethers } = require("ethers");
 export const T0 = Date.now();
@@ -73,7 +74,8 @@ export async function ask(list, method, params, { tries = 12, timeout = 20_000, 
 // datele se tiparesc comprimate in jurnal, fiindca fisierele atasate nu pot fi descarcate
 export function dump(name, obj) {
   const b = gzipSync(Buffer.from(typeof obj === "string" ? obj : JSON.stringify(obj)), { level: 9 }).toString("base64"), W = 16_000, n = Math.ceil(b.length / W);
-  for (let i = 0; i < n; i++) console.log(`@@${name} ${i}/${n} ${b.slice(i * W, (i + 1) * W)}`);
+  let t = ""; for (let i = 0; i < n; i++) t += `@@${name} ${i}/${n} ${b.slice(i * W, (i + 1) * W)}\n`;
+  appendFileSync(process.env.OUT || "/tmp/date.txt", t); // run.sh il tipareste la sfarsit, ca sa nu se piarda randuri la iesire
   log(`date ${name}: ${(b.length / 1024).toFixed(0)} KB in ${n} randuri`);
 }
 
