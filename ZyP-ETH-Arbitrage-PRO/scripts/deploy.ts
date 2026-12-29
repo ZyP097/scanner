@@ -22,15 +22,16 @@ if (networkName !== "localhost") {
 
 // 2. cine este cine
 let owners: Required<Owners>;
-if (process.env.ADMIN_ADDRESS || !rehearsal) owners = readOwners(ethers);
-else { const s = await ethers.getSigners(); owners = { admin: s[0].address, executor: s[1].address, guardian: s[2].address, treasury: s[3].address }; }
+if (process.env.ADMIN_ADDRESS || (send && !rehearsal)) owners = readOwners(ethers);
+else if (rehearsal) { const s = await ethers.getSigners(); owners = { admin: s[0].address, executor: s[1].address, guardian: s[2].address, treasury: s[3].address }; }
+else { const probe = (k: number) => ethers.getAddress("0x" + String(k).repeat(40)); owners = { admin: probe(1), executor: probe(2), guardian: probe(3), treasury: probe(4) }; console.log("   ADMIN_ADDRESS lipseste: folosesc adrese de proba, numai ca sa pot estima costul."); }
 const delay = net.limits.adminDelaySeconds, multisig = (await ethers.provider.getCode(owners.admin)).length > 2;
 console.log(`2. Administrator ${owners.admin} (${multisig ? "contract, probabil multisig" : "portofel simplu; pentru bani reali foloseste un multisig Safe"}), schimbarea lui dureaza ${delay / 3600} h\n   Trezorerie ${owners.treasury}\n   Executor ${owners.executor}\n   Gardian ${owners.guardian}`);
 
 // 3. costul, estimat de retea (pe Arbitrum include si partea platita catre Ethereum)
 const args = constructorArgs(net, owners, delay), price = (await ethers.provider.getFeeData()).gasPrice ?? 0n; let gas = 0n;
 for (const k of ["uniswapAdapter", "camelotAdapter", "arbitrage"] as const) { const tx = await (await ethers.getContractFactory(CONTRACT_NAMES[k])).getDeployTransaction(...(args[k] as [])); gas += await ethers.provider.estimateGas({ from: owners.admin, data: tx.data }); }
-console.log(`3. Publicarea: ${gas} gas x ${ethers.formatUnits(price, "gwei")} gwei = ${eth(gas * price)}, fara cei ${configurationSteps(ethers, net, { arbitrage: await ethers.getContractAt("ZyPArbitrage", owners.admin), uniswapAdapter: { target: owners.admin }, camelotAdapter: { target: owners.admin } }, owners).length} pasi de configurare.`);
+console.log(`3. Publicarea: ${gas} gas${rehearsal ? " (pretul real al gasului se vede cu --network arbitrumRead)" : ` x ${ethers.formatUnits(price, "gwei")} gwei = ${eth(gas * price)}`}, fara cei ${configurationSteps(ethers, net, { arbitrage: await ethers.getContractAt("ZyPArbitrage", owners.admin), uniswapAdapter: { target: owners.admin }, camelotAdapter: { target: owners.admin } }, owners).length} pasi de configurare.`);
 if (!send) { console.log("\nNu am trimis nimic. Ca sa publici: CONFIRM_DEPLOY=PUBLICA ... --network arbitrum, dupa ce exista un audit extern."); process.exit(0); }
 
 // 4. publicarea

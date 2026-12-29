@@ -3,9 +3,9 @@
 # Pentru un domeniu propriu, cu certificat TLS automat si parola, vezi docs/INSTALARE.md.
 {
 	admin off
-	auto_https disable_redirects
 }
 {$SITE_ADDRESS::8080} {
+	# parola optionala a intregului site: copiaza acces.caddy.exemplu in acces.caddy
 	import /etc/caddy/acces*.caddy
 	encode zstd gzip
 	header {

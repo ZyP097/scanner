@@ -10,13 +10,13 @@ const WORD: Record<string, string> = { PROFITABILA: "Peste prag", "SUB PRAG": "C
 const price = (v: number | null) => (v === null ? "nu se aplică" : num(v, v < 10 ? 5 : 2)), risk = (v: number | null) => (v === null ? "neevaluat" : `risc ${v} din 100`);
 
 export default function Scanner() {
-  const { market, now, overview } = useData(), [filter, setFilter] = useState("toate"), [open, setOpen] = useState<string | null>(null);
+  const { market, now, overview, source } = useData(), [filter, setFilter] = useState("toate"), [open, setOpen] = useState<string | null>(null);
   if (!market) return <Empty title="Se citește piața">Comparația apare după prima scanare completă.</Empty>;
   const kinds = [...new Set(market.map((r) => r.strategy))], rows = market.filter((r) => filter === "toate" || r.strategy === filter), scale = Math.max(...rows.map((r) => Math.abs(r.netBps)), 0.01);
   const toggle = (id: string) => setOpen(open === id ? null : id);
   return (
     <div className="grid gap-5">
-      <div><h1>Piața, comparată acum</h1><div className="mt-1.5"><Note>Fiecare rând este un traseu întreg, calculat cu schimburi reale pe starea rețelei. Rezultatul net este după taxele DEX, comisionul Aave și gas. {overview && `Motorul compară ${num(overview.scanner.routes)} trasee la fiecare schimbare de preț; aici sunt cele mai aproape de câștig.`}</Note></div></div>
+      <div><h1>{source === "snapshot" ? "Piața, la ultima rulare" : "Piața, comparată acum"}</h1><div className="mt-1.5"><Note>Fiecare rând este un traseu întreg, calculat cu schimburi reale pe starea rețelei. Rezultatul net este după taxele DEX, comisionul Aave și gas. {overview && `Motorul compară ${num(overview.scanner.routes)} trasee la fiecare schimbare de preț; aici sunt cele mai aproape de câștig.`}</Note></div></div>
       <div role="group" aria-label="Filtru după strategie" className="flex flex-wrap gap-2">{["toate", ...kinds].map((k) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} className={`min-h-11 rounded-md px-3.5 text-[14px] ${filter === k ? "bg-cyan font-semibold text-ground" : "bg-panel text-soft hover:text-ink"}`}>{k === "toate" ? "Toate" : STRATEGY[k] ?? k}</button>)}</div>
       {!rows.length ? <Empty title="Niciun traseu cotat">Fondurile nu au răspuns la ultima citire. Tabelul se reface la 5 secunde.</Empty> : (<>
         <ul className="grid gap-3 md:hidden">{rows.map((r) => <li key={r.routeId}><Panel><button type="button" onClick={() => toggle(r.routeId)} aria-expanded={open === r.routeId} className="w-full text-left"><span className="flex items-baseline justify-between gap-3"><span className="font-semibold">{r.pair}</span><Signed value={r.netProfitUsd} text={usd(r.netProfitUsd, true)} className="font-semibold" /></span><span className="mt-1 flex items-baseline justify-between gap-3 text-[14px] text-soft"><span>{r.dexes.join(" → ")}</span><span className="num">{pct(r.netBps, true)}</span></span><span className="mt-3 block"><NetBar value={r.netBps} scale={scale} /></span></button>{open === r.routeId && <div className="mt-4 border-t border-line pt-4"><Detail r={r} now={now} /></div>}</Panel></li>)}</ul>

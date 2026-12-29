@@ -45,7 +45,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const act = useCallback(async (method: "PUT" | "POST", path: string, body?: unknown) => {
     try {
-      const r = await fetch(base + path, { method, headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) }), d = await r.json().catch(() => ({}));
+      const r = await fetch(base + path, { method, headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), "x-admin-token": token }, body: body === undefined ? undefined : JSON.stringify(body) }), d = await r.json().catch(() => ({}));
       void load(); return { ok: r.ok, data: d };
     } catch { return { ok: false, data: { error: "Motorul nu răspunde" } }; }
   }, [load, token]);

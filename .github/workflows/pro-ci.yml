@@ -44,6 +44,8 @@ jobs:
       - run: npx hardhat run scripts/verify-addresses.ts --network fork
       - name: Repetitia publicarii, pe o copie a retelei
         run: npx hardhat run scripts/deploy.ts --network fork
+      - name: Costul real al publicarii (doar citire, fara nicio cheie)
+        run: npx hardhat run scripts/deploy.ts --network arbitrumRead
       - if: always()
         run: curl -sS http://127.0.0.1:8599
       - uses: actions/upload-artifact@v4

@@ -74,6 +74,7 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
     const o = await get("/api/overview"); assert.equal(o.mode, "TEST"); assert.equal(o.status.scanner, "ONLINE"); assert.equal(o.status.live, "DEZACTIVAT"); assert.ok(!JSON.stringify([o, await get("/api/settings"), await get("/api/live/checklist")]).toLowerCase().includes(EXECUTOR.slice(2)));
     for (const h of [{}, { authorization: "Bearer gresit" }]) assert.equal((await api.inject({ method: "POST", url: "/api/emergency-stop", headers: h })).statusCode, 401); assert.equal(engine.breaker.emergencyStop, false);
     const auth = { authorization: `Bearer ${ADMIN}` }; assert.equal((await api.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { maxLoanUsd: 1e9 } })).statusCode, 400); assert.equal((await api.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { minNetProfitUsd: 0.6 } })).statusCode, 200); assert.equal(engine.settings.minNetProfitUsd, 0.6);
+    assert.equal((await api.inject({ url: "/api/security-logs", headers: { "x-admin-token": ADMIN } })).statusCode, 200); assert.equal((await api.inject({ url: "/api/security-logs", headers: { "x-admin-token": "gresit" } })).statusCode, 401);
     assert.equal((await api.inject({ url: "/api/security-logs" })).statusCode, 401); const logs = (await api.inject({ url: "/api/security-logs", headers: auth })).json(); assert.ok(logs.some((l: any) => !l.ok && l.action.includes("emergency-stop"))); assert.match((await api.inject({ url: "/metrics" })).body, /zyp_scans_total \d+/);
   });
 

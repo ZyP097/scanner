@@ -44,7 +44,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         <main id="continut" className="mx-auto max-w-[1240px] px-4 pb-28 pt-6 sm:px-6 lg:pb-12">
           {d.error && <p role="alert" className="mb-5 rounded-lg border border-loss/60 bg-loss/10 px-4 py-3">{d.error}</p>}
-          {d.source === "snapshot" && o && age > 3 * 3_600_000 && <p className="mb-5 rounded-lg bg-panel px-4 py-3 text-soft">Datele sunt din ultima rulare a motorului, {ago(o.now, d.now)}. Pentru date continue, motorul trebuie pornit pe un server.</p>}
+          {d.source === "snapshot" && o && age > 6 * 3_600_000 && <p className="mb-5 rounded-lg bg-panel px-4 py-3 text-soft">Datele sunt din ultima rulare a motorului, {ago(o.now, d.now)}. Pentru date continue, motorul trebuie să ruleze pe un server.</p>}
           {children}
         </main>
       </div>

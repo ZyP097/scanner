@@ -1,0 +1,7 @@
+# Dashboardul pe domeniul tau, cu certificat TLS automat:
+#   DOMAIN=zyp.domeniul-tau.ro docker compose -f docker-compose.yml -f docker-compose.domeniu.yml up -d
+# Pune intai o parola: docker/caddy/acces.caddy (vezi docs/INSTALARE.md)
+services:
+  proxy:
+    environment: { SITE_ADDRESS: "${DOMAIN:?spune domeniul, de exemplu DOMAIN=zyp.domeniul-tau.ro}" }
+    ports: !override ["80:80", "443:443"]

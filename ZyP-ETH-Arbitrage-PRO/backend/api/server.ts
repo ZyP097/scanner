@@ -27,7 +27,8 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   });
 
   const admin = async (r: FastifyRequest, reply: FastifyReply) => {
-    const given = /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] ?? "", expected = e.env.ADMIN_TOKEN;
+    // x-admin-token: pentru dashboardul aflat in spatele unei parole de site, care ocupa antetul Authorization
+    const other = r.headers["x-admin-token"], given = (typeof other === "string" ? other : "") || /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] || "", expected = e.env.ADMIN_TOKEN;
     if (expected && given && timingSafeEqual(digest(given), digest(expected))) return;
     if (e.db.ok) void e.db.security(r.ip, `${r.method} ${r.url.split("?")[0]}`, false, { motiv: expected ? "token greșit" : "administrare dezactivată" }).catch(() => {});
     return reply.code(expected ? 401 : 403).send({ error: expected ? "Token de administrator greșit" : "Administrarea este dezactivată: lipsește ADMIN_TOKEN pe server" });
