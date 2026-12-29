@@ -269,7 +269,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       const p={t:d.t,name:d.name,x,y,k:v.k||0,sp:v.sp||0,stable:!!v.stable,x0:BigInt("0x"+x.t)<BigInt("0x"+y.t)};
       if(d.t==="v4"){
         const a=isEth(x)?ZERO:x.t,b=isEth(y)?ZERO:y.t;p.x0=BigInt("0x"+a)<BigInt("0x"+b);p.a=d.pm;p.view=d.view;
-        p.id=keccak(pad(p.x0?a:b)+pad(p.x0?b:a)+hx(p.k)+hx(p.sp)+hx(0));
+        p.nat=a===ZERO||b===ZERO;p.id=keccak(pad(p.x0?a:b)+pad(p.x0?b:a)+hx(p.k)+hx(p.sp)+hx(0));
       }else p.call=findCall(d,v,x,y);
       p.d=d;q.push(p);
     }
@@ -360,7 +360,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       const n0=isN(q.t0),n1=isN(q.t1),A=n0?ETH:tok.get(q.t0),B=n1?ETH:tok.get(q.t1);if(!A||!B||(n0&&n1))continue;
       const depth=m=>m===ETH?1/0:Math.max(0,...m.pools.map(p=>p.X||0)),flip=n1||(!n0&&depth(B)>depth(A)),[x,y]=flip?[B,A]:[A,B];
       const p={name:q.o.n||"?",x,y,x0:!flip,a:q.o.a,k:0,sp:0,stable:false,gx:1,gy:1,late:true};
-      if(q.v4){p.t="v4";p.id=q.o.a;p.a=C.v4.pm;p.view=C.v4.view;p.k=q.k;p.sp=q.sp;if(!/^0+$/.test(q.hooks))p.hooks=q.hooks}
+      if(q.v4){p.t="v4";p.id=q.o.a;p.a=C.v4.pm;p.view=C.v4.view;p.k=q.k;p.sp=q.sp;p.nat=q.t0===ZERO;if(!/^0+$/.test(q.hooks))p.hooks=q.hooks}
       else if(q.s0&&q.liq){p.t="v3";p.k=q.fee?Number(word(q.fee,0)):3000;if(p.k>=1e6)continue;p.gx=p.gy=1-p.k/1e6}
       else if(q.gs&&q.liq){p.t="alg";p.one=true}
       else if(q.R&&q.R[0]>10000n&&q.R[1]>10000n){
@@ -571,40 +571,45 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     }
     return res;
   };
-  // Cine a luat ocazia vazuta la blocul n. Nu ajunge ca o tranzactie sa treaca prin aceleasi fonduri: socotim din transferuri
-  // cu cat a ramas expeditorul (got, dupa gas) si o credem doar daca a castigat macar un sfert din ce vedeam noi.
-  // fee = tot ce a platit pe gas, tip = cat a platit peste gasul obisnuit
+  // Cine a luat ocazia vazuta la blocul n si ce i-a ramas. Nu ajunge ca o tranzactie sa treaca prin aceleasi fonduri:
+  // socotim din transferuri cat a scos botul, apoi din soldul lui cat a pastrat. Diferenta a platit-o ca sa fie primul,
+  // prin gas sau direct celui care construieste blocul (plata directa nu apare in pretul gasului).
   G.winner=async(c,n)=>{
     if(G.tag==="pending"||!n)return null;
     const h=x=>"0x"+x.toString(16),span=Math.ceil(3000/C.block),head=Math.max(G.head,Number(await rpc("eth_blockNumber",[],true)));if(head<=n)return null;
     const logs=await rpc("eth_getLogs",[{fromBlock:h(n+1),toBlock:h(Math.min(head,n+span)),address:[...new Set(c.legs.map(l=>"0x"+l.p.a))]}],true),txs=new Map();
     for(const g of logs){
       const l=c.legs.find(({p})=>g.address.toLowerCase()==="0x"+p.a&&(p.t!=="v4"||g.topics[1]==="0x"+p.id));if(!l)continue;
-      const t=txs.get(g.transactionHash)||{h:g.transactionHash,n:Number(g.blockNumber),i:Number(g.transactionIndex)};txs.set(t.h,t);
+      const t=txs.get(g.transactionHash)||{h:g.transactionHash,n:Number(g.blockNumber),i:Number(g.transactionIndex),pools:new Set()};t.pools.add(l.p);txs.set(t.h,t);
     }
-    const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),want=Number(c.net)/1e18,none={bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
-    for(const t of all.slice(0,10)){
-      const rc=await rpc("eth_getTransactionReceipt",[t.h],true),who=[...new Set([rc.from,rc.to].filter(Boolean).map(a=>a.toLowerCase().slice(2)))];
-      let got=gained(rc,who);if(got<want*.25)continue;
-      const [b,...bal]=await Promise.all([rpc("eth_getBlockByNumber",[h(t.n),false],true),...who.flatMap(a=>[t.n-1,t.n].map(k=>rpc("eth_getBalance",["0x"+a,h(k)],true)))]);
-      for(let k=0;k<bal.length;k+=2)got+=Number(BigInt(bal[k+1])-BigInt(bal[k]))/1e18; // aici intra si gasul, si ce a platit direct in moneda retelei
-      if(got<want*.25)continue;
-      const g=BigInt(rc.gasUsed),pr=BigInt(rc.effectiveGasPrice);
-      return{bot:true,ms:(t.n-n)*C.block,got,fee:Number(pr*g+BigInt(rc.l1Fee||0))/1e18,tip:Number((pr-BigInt(b.baseFeePerGas||0))*g)/1e18,pos:t.i,tx:t.h};
+    const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),want=Number(c.net)/1e18*.25; // credem ca el a luat-o daca a scos macar un sfert din ce vedeam noi
+    const some=[...all].sort((a,b)=>b.pools.size-a.pools.size).slice(0,14).sort((a,b)=>a.n-b.n||a.i-b.i),rcs=await Promise.all(some.map(t=>rpc("eth_getTransactionReceipt",[t.h],true)));
+    for(let k=0;k<some.length;k++){
+      const t=some[k],rc=rcs[k],who=[...new Set([rc.from,rc.to].filter(Boolean).map(a=>a.toLowerCase().slice(2)))],g=flows(rc,who);if(!g||(g.out<want&&!g.odd))continue;
+      const bal=await Promise.all(who.flatMap(a=>[t.n-1,t.n].map(b=>rpc("eth_getBalance",["0x"+a,h(b)],true))));let d=0;
+      for(let q=0;q<bal.length;q+=2)d+=Number(BigInt(bal[q+1])-BigInt(bal[q]))/1e18;
+      const kept=g.tok+g.wrap+d,fee=Number(BigInt(rc.effectiveGasPrice)*BigInt(rc.gasUsed)+BigInt(rc.l1Fee||0))/1e18;if(Math.max(kept,g.odd?-1:g.out)<want)continue;
+      return{bot:true,ms:(t.n-n)*C.block,kept,paid:g.odd?null:Math.max(fee,g.out-kept),fee,pos:t.i,tx:t.h};
     }
-    return none;
+    return{bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
   };
-  function gained(rc,who){ // ce a intrat minus ce a iesit din conturile botului, in moneda retelei, la pretul de acum
-    const by=new Map(G.markets.map(m=>[m.t,m])),wl=rc.logs.filter(l=>l.address.toLowerCase().slice(2)===C.weth),mint=wl.some(l=>l.topics[0]===MOVE&&l.topics.length===3&&(/^0x0+$/.test(l.topics[1])||/^0x0+$/.test(l.topics[2])));let s=0;
+  // Ce a intrat minus ce a iesit din conturile botului, in moneda retelei: tok = transferuri, wrap = impachetari, out = cat a scos din schimburi.
+  // null = nu este arbitraj (a dat un token al carui pret nu-l stim). odd = a trecut printr-un fond V4 necunoscut, deci out nu este sigur.
+  function flows(rc,who){
+    const by=new Map(G.markets.map(m=>[m.t,m])),v4=new Map(G.pools().filter(p=>p.t==="v4").map(p=>["0x"+p.id,p])),sum=new Map(),ad=t=>(t||"").slice(26).toLowerCase(),big=l=>Number(BigInt(l.data.slice(0,66)));let wrap=0,native=0,odd=false;
+    const mint=rc.logs.some(l=>l.address.toLowerCase().slice(2)===C.weth&&l.topics[0]===MOVE&&l.topics.length===3&&(/^0x0+$/.test(l.topics[1])||/^0x0+$/.test(l.topics[2])));
     for(const l of rc.logs){
-      const t=l.address.toLowerCase().slice(2),ad=i=>(l.topics[i]||"").slice(26).toLowerCase();let d=0;
-      if(l.topics[0]===MOVE&&l.topics.length===3)d=(who.includes(ad(2))?1:0)-(who.includes(ad(1))?1:0);
-      else if(t===C.weth&&!mint&&l.topics.length===2&&who.includes(ad(1)))d=l.topics[0]===WRAP?1:l.topics[0]===UNWRAP?-1:0; // impachetarea monedei nu apare ca transfer
-      if(!d||l.data.length<66)continue;
-      const v=Number(BigInt(l.data.slice(0,66)));if(t===C.weth){s+=d*v/1e18;continue}
-      const m=by.get(t),q=m&&mid(m);if(q)s+=d*v/10**m.dec/q;
+      const t=l.address.toLowerCase().slice(2);if(l.data.length<66)continue;
+      if(l.topics[0]===MOVE&&l.topics.length===3){const d=(who.includes(ad(l.topics[2]))?1:0)-(who.includes(ad(l.topics[1]))?1:0);if(d)sum.set(t,(sum.get(t)||0)+d*big(l))}
+      else if(t===C.weth&&!mint&&l.topics.length===2&&who.includes(ad(l.topics[1])))wrap+=(l.topics[0]===WRAP?1:l.topics[0]===UNWRAP?-1:0)*big(l)/1e18; // nu apare ca transfer
+      else if(l.topics[0]===SWAPS[0]){const p=v4.get(l.topics[1]);if(!p)odd=true;else if(p.nat)native+=Number(BigInt.asIntN(128,BigInt("0x"+l.data.slice(34,66))))/1e18} // moneda retelei, direct din fondul V4
     }
-    return s;
+    let tok=0;
+    for(const [t,v] of sum){
+      if(t===C.weth){tok+=v/1e18;continue}
+      const m=by.get(t),q=m&&mid(m);if(q)tok+=v/10**m.dec/q;else if(v<0)return null;
+    }
+    return{tok,wrap,out:tok+native,odd};
   }
   // la cate milisecunde dupa crearea blocului stiam deja rezultatul (doar unde blocul are ora exacta, ca pe BNB Chain)
   G.lag=async(n,at)=>{const b=await rpc("eth_getBlockByNumber",["0x"+n.toString(16),false],true),t=Number(b.milliTimestamp||0);return t?at-t:null};
