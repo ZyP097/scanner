@@ -1,12 +1,12 @@
-# Agentul scaneaza o data pe ora. Pentru oprire: fila Actions > Agent > Disable workflow.
+# Agentul ruleaza de doua ori pe ora. Pentru oprire: fila Actions > Agent > Disable workflow.
 name: Agent
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [agent.mjs, engine.js, .github/workflows/agent.yml]
+    paths: [agent.mjs, engine.js, sim.js, .github/workflows/agent.yml]
 permissions:
   contents: write
 concurrency: agent
@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 22
       - name: Scaneaza
+        env:
+          MINUTES: ${{ github.event_name == 'push' && 5 || 10 }}
         run: |
           curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/data/agent.json" -o agent.json || true
           node agent.mjs agent.json
