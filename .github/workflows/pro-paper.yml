@@ -1,0 +1,62 @@
+name: ZyP PRO, simulare
+# Porneste motorul pe piata reala, in simulare, si salveaza ce a vazut in ramura pro-data, de unde citeste dashboardul public.
+# Nu are nicio cheie si nu trimite nicio tranzactie.
+on:
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes: { description: "Cate minute", default: "20" }
+  push:
+    branches: [pro]
+    paths: [".github/workflows/pro-paper.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: pro-paper
+defaults:
+  run:
+    working-directory: ZyP-ETH-Arbitrage-PRO
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: zyp, POSTGRES_PASSWORD: zyp, POSTGRES_DB: zyp }
+        ports: ["5432:5432"]
+        options: --name pg --health-cmd "pg_isready -U zyp" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp
+      REDIS_URL: redis://127.0.0.1:6379
+      SNAPSHOT_DIR: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ZyP-ETH-Arbitrage-PRO/package-lock.json }
+      - run: npm ci
+      - run: npx hardhat build
+      - name: Istoricul rularilor anterioare
+        run: |
+          mkdir -p "$SNAPSHOT_DIR"
+          if curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/pro-data/istoric.dump" -o /tmp/istoric.dump; then
+            docker exec -i pg pg_restore --no-owner --exit-on-error -U zyp -d zyp < /tmp/istoric.dump && echo "istoric refacut" || { echo "istoricul nu s-a potrivit, incep de la zero"; docker exec pg psql -U zyp -d zyp -qc 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'; }
+          else echo "prima rulare"; fi
+      - name: Motorul, pe piata reala
+        env: { RUN_MINUTES: "${{ inputs.minutes || '20' }}" }
+        run: RUN_FOR_SECONDS=$((RUN_MINUTES * 60)) npx tsx backend/main.ts
+      - run: node scripts/snapshot-summary.mjs "$SNAPSHOT_DIR"
+      - name: Salveaza in ramura pro-data
+        run: |
+          docker exec pg pg_dump --format=custom --compress=9 --no-owner -U zyp zyp > "$SNAPSHOT_DIR/istoric.dump"
+          cd "$SNAPSHOT_DIR" && ls -la
+          git init -q -b pro-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "Simulare $(date -u +%F\ %H:%M)"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" push -qf "https://github.com/${{ github.repository }}.git" pro-data
