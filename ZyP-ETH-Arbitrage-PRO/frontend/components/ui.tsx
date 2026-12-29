@@ -13,7 +13,7 @@ export function State({ value }: { value: string }) {
 /** O suma cu semn: verde castig, rosu pierdere, mereu cu + sau −. */
 export const Signed = ({ value, text, className = "" }: { value: number; text: string; className?: string }) => <span className={`num ${value > 0 ? "text-gain" : value < 0 ? "text-loss-ink" : "text-ink"} ${className}`}>{text}</span>;
 export function Fact({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
-  return <div className="min-w-0"><dt className="text-[13px] text-dim">{label}</dt><dd className="mt-0.5 text-[17px] font-semibold tracking-tight">{children}</dd>{hint && <p className="mt-0.5 text-[13px] text-dim">{hint}</p>}</div>;
+  return <div className="min-w-0"><dt className="text-[13px] text-dim">{label}</dt><dd className="mt-0.5 text-[17px] font-semibold tracking-tight">{children}</dd>{hint && <dd className="mt-0.5 text-[13px] text-dim">{hint}</dd>}</div>;
 }
 export function Empty({ title, children }: { title: string; children: ReactNode }) { return <div className="rounded-lg border border-dashed border-line px-4 py-8 text-center"><p className="font-medium">{title}</p><p className="mx-auto mt-1 max-w-[52ch] text-[14px] text-soft">{children}</p></div>; }
 export function Button({ children, onClick, tone = "plain", disabled, type = "button" }: { children: ReactNode; onClick?: () => void; tone?: "plain" | "main" | "danger"; disabled?: boolean; type?: "button" | "submit" }) {

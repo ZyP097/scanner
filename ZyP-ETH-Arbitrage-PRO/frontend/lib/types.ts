@@ -30,6 +30,7 @@ export interface AiReport {
   byDex: { dexes: string; samples: number; survivalRate: number; interval: [number, number]; medianLifetimeMs: number | null; medianMarginBps: number | null }[]; anomalies: { pool: string; text: string }[];
   latest: { id: string; detectedAt: number; path: string; ai: Ai; risk: { score: number; factors: Factor[] } }[];
 }
+export interface PoolRow { address: string; label: string; dex: string; pair: string; liquidityUsd: number; volumeUsd: number | null; deviationBps: number | null }
 export interface EventRow { at: number; type: string; severity: string; message: string; data?: Record<string, unknown> | null }
 export interface SettingsView { settings: Record<string, any>; mode: Mode; adminEnabled: boolean; telegram: { configured: boolean; lastOk: number | null; lastError: string | null }; rpcHosts: string[]; contract: string | null }
 export interface Checklist { phrase: string; items: { id: string; label: string; ok: boolean; detail: string }[] }

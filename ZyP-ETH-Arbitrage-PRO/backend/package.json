@@ -13,7 +13,8 @@
     "start": "node dist/backend/main.js",
     "dev": "tsx watch main.ts",
     "test": "node --import tsx --test --test-reporter=spec test/*.test.ts",
-    "migrate": "tsx db/migrate.ts"
+    "migrate": "tsx db/migrate.ts",
+    "test:fork": "node --import tsx --test --test-reporter=spec test/fork/*.test.ts"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",

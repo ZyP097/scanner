@@ -37,6 +37,7 @@ Dashboardul este la `http://127.0.0.1:8080`. Motorul pornește în simulare: cit
 | [Configurare Arbitrum](docs/CONFIGURARE-ARBITRUM.md) | Adrese, roluri, publicare, limite |
 | [Activarea LIVE](docs/LANSARE.md) | Ordinea, verificările, oprirea |
 | [Raport de securitate](docs/SECURITATE.md) | Ce protejează sistemul, ce s-a testat, ce riscuri rămân |
+| [Testele](docs/TESTE.md) | Ce se verifică și unde, cerință cu cerință |
 | [Arhitectură](docs/ARHITECTURA.md) | Module și drumul unei oportunități |
 | [API](docs/API.md) | Cereri, răspunsuri, stări |
 | [Operare](docs/OPERARE.md) | Monitorizare, copii de siguranță, incidente |
@@ -46,16 +47,15 @@ Dashboardul este la `http://127.0.0.1:8080`. Motorul pornește în simulare: cit
 ## Structura
 
 ```
-contracts/    contractele Solidity și simulatorul
-test/         teste unitare, integrare, securitate, fork
-scripts/      publicare, configurare, verificare, copii de siguranță
-config/       adresele și limitele pentru Arbitrum One
-backend/      motorul (Node.js, TypeScript)
-frontend/     ZyP Control Center (Next.js)
-docker/       imaginile și intrarea în server
-monitoring/   Prometheus și Grafana
-security/     constatările analizei statice, cu motivele lor
-docs/         documentația
+contracts/       contractele Solidity și simulatorul
+test/            teste unitare, integrare, securitate, fork
+scripts/         publicare, configurare, verificare
+config/          adresele și limitele pentru Arbitrum One
+backend/         motorul (Node.js, TypeScript)
+frontend/        ZyP Control Center (Next.js)
+infrastructure/  Docker, monitorizare, copii de siguranță
+security/        constatările analizei statice, cu motivele lor
+docs/            documentația
 ```
 
 ## Comenzi

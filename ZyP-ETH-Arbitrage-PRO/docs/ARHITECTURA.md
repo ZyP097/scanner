@@ -57,6 +57,20 @@ Contractul este compus prin moștenire dintr-un singur bloc publicat: mai puțin
 | `db/`, `cache/` | Istoric, buget zilnic, blocarea dublurilor |
 | `api/`, `monitoring/` | API, WebSocket, metrici Prometheus, alerte |
 
+## Moduri de lucru
+
+| Mod | Rețea | Ce face |
+| --- | --- | --- |
+| SIMULATION | Arbitrum One | Citește piața reală, simulează totul, nu trimite nimic |
+| TEST | O copie locală a rețelei | Trimite tranzacții cu bani de probă. Pornește numai pe un nod local Hardhat sau Anvil |
+| LIVE | Arbitrum One | Bani reali, numai după toate verificările din [LANSARE.md](LANSARE.md) |
+
+Modul TEST nu folosește o rețea publică de test: acolo nu există lichiditatea Aave, Uniswap și Camelot de care are nevoie arbitrajul. Copia locală pornește cu `npx hardhat run scripts/fork-world.ts`.
+
+## Extinderea către alte rețele
+
+Adresele, tokenurile și limitele stau într-un singur fișier, iar motorul citește ce fișier îi spui prin `NETWORK`. Pentru o rețea nouă: un fișier în `config/` cu adrese din documentația oficială, un adaptor pentru fiecare DEX nou, constanta de rețea din `ZyPArbitrage.sol` și o nouă trecere prin teste și audit. Contractul refuză intenționat orice rețea pentru care nu a fost scris.
+
 ## Decizii care pot surprinde
 
 - **Fonduri aproape goale.** Un fond fără lichiditate în jurul prețului curent poate arăta diferențe uriașe pe hârtie. Traseele sunt ordonate după folosul în dolari, nu după procent, iar asemenea fonduri ajung la coada listei.

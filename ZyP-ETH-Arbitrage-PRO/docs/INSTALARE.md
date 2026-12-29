@@ -35,7 +35,7 @@ Implicit, dashboardul ascultă doar pe server (`127.0.0.1:8080`). Nu îl deschid
 
 ```bash
 docker run --rm caddy:2-alpine caddy hash-password --plaintext 'parola-ta'
-cp docker/caddy/acces.caddy.exemplu docker/caddy/acces.caddy   # și pune înăuntru codul de mai sus
+cp infrastructure/docker/caddy/acces.caddy.exemplu infrastructure/docker/caddy/acces.caddy   # și pune înăuntru codul de mai sus
 DOMAIN=zyp.domeniul-tau.ro docker compose -f docker-compose.yml -f docker-compose.domeniu.yml up -d
 ```
 

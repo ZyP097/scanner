@@ -84,6 +84,38 @@ jobs:
       - run: npx hardhat build
       - run: npm run check -w backend
       - run: npm test -w backend
+  testmode:
+    name: Modul TEST, motorul intreg pe o copie a retelei Arbitrum
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: zyp, POSTGRES_PASSWORD: zyp, POSTGRES_DB: zyp_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U zyp" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      ARBITRUM_FORK_RPC_URL: http://127.0.0.1:8599
+      LOG_LEVEL: info
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - name: Motorul pe copia retelei
+        run: |
+          nohup node scripts/rpc-proxy.mjs 8599 > rpc-proxy.log 2>&1 &
+          sleep 2
+          npm run test:fork -w backend
+      - if: always()
+        run: curl -sS http://127.0.0.1:8599 || true
   paper:
     name: Motorul pe Arbitrum real, in simulare
     runs-on: ubuntu-latest
