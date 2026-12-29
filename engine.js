@@ -16,7 +16,7 @@ export const CHAINS={
     usd:"a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
     hubs:{a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48:10n**10n,dac17f958d2ee523a2206206994597c13d831ec7:10n**10n,"2260fac5e5542a773aa44fbcfedf7c193bc2c599":10n**7n},
     tokens:["a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48","dac17f958d2ee523a2206206994597c13d831ec7","6b175474e89094c44da98b954eedeac495271d0f","2260fac5e5542a773aa44fbcfedf7c193bc2c599","514910771af9ca656af840dff83e8264ecf986ca","1f9840a85d5af5bf1d1762f925bdaddc4201f984","7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9","95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce","6982508145454ce325ddbe47a25d4ec3d2311933","d533a949740bb3306d119cc777fa900ba034cd52","5a98fcbea516cf06857215779fd812ca3bef1b32","c00e94cb662c3520282e6f5717214004a7f26888","c18360217d8f7ab5e7c516566761ea12ce7f9d72"]},
-  arb:{id:42161,name:"Arbitrum",wait:2000,minLiq:2n*10n**18n,extraGas:60000n,tip:0n,
+  arb:{id:42161,name:"Arbitrum",wait:3000,minLiq:2n*10n**18n,extraGas:60000n,tip:0n,
     sizes:[2,5,10,20,50,100,200,500,1000,2000,5000,20000].map(x=>BigInt(x)*E15),
     rpcs:["https://arb1.arbitrum.io/rpc","https://arbitrum-one-rpc.publicnode.com","https://arbitrum.drpc.org","https://arbitrum.gateway.tenderly.co"],
     weth:low("0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"),
@@ -25,7 +25,7 @@ export const CHAINS={
     usd:low("0xaf88d065e77c8cC2239327C5EDb3A432268e5831"),
     hubs:{[low("0xaf88d065e77c8cC2239327C5EDb3A432268e5831")]:5n*10n**9n,[low("0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9")]:5n*10n**9n,[low("0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f")]:5n*10n**6n},
     tokens:["0xaf88d065e77c8cC2239327C5EDb3A432268e5831","0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9","0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8","0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f","0x912CE59144191C1204E64559FE8253a0e49E6548","0xfc5A1A6EB076a2C7aD06eD22C90d7E710E35ad0a","0xf97f4df75117a78c1A5a0DBb814Af92458539FB4","0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1","0x0c880f6761F1af8d9Aa9C466984b80DAb9a8c9e8","0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0","0x539bdE0d7Dbd336b79148AA742883198BBF60342"].map(low)},
-  base:{id:8453,name:"Base",wait:2000,minLiq:2n*10n**18n,extraGas:0n,tip:10n**7n,l1:true,
+  base:{id:8453,name:"Base",wait:3000,minLiq:2n*10n**18n,extraGas:0n,tip:10n**7n,l1:true,
     sizes:[2,5,10,20,50,100,200,500,1000,2000,5000,20000].map(x=>BigInt(x)*E15),
     rpcs:["https://mainnet.base.org","https://base-rpc.publicnode.com","https://base.drpc.org","https://base.gateway.tenderly.co"],
     weth:"4200000000000000000000000000000000000006",
@@ -65,9 +65,9 @@ export function createEngine(chainKey){
     }finally{clearTimeout(t)}
   }
   // Multicall3.aggregate3: apeluri [adresa, date]; intoarce date hex sau null la esec
-  async function multi(calls,block="latest"){
-    const parts=[];for(let i=0;i<calls.length;i+=60)parts.push(calls.slice(i,i+60));
-    return(await Promise.all(parts.map(async part=>{
+  async function multi(calls,block="latest",size=60){
+    const parts=[];for(let i=0;i<calls.length;i+=size)parts.push(calls.slice(i,i+size));
+    const one=async part=>{
       let head="",body="",off=part.length*32;
       for(const [to,d] of part){
         const len=d.length/2,t=pad(to)+hx(1)+hx(96)+hx(len)+d.padEnd(Math.ceil(len/32)*64,"0");
@@ -75,7 +75,14 @@ export function createEngine(chainKey){
       }
       const a=(await rpc("eth_call",[{to:"0x"+MC,data:"0x82ad56cb"+hx(32)+hx(part.length)+head+body},block])).slice(130);
       return part.map((_,i)=>{const q=a.slice(Number(word(a,i))*2),len=Number(word(q,2));return word(q,0)&&len?q.slice(192,192+len*2):null});
-    }))).flat();
+    };
+    // un singur apel prea scump poate strica tot grupul: atunci il impartim
+    const safe=part=>one(part).catch(async e=>{
+      if(!/gas|revert|execution/i.test(e.message))throw e;
+      if(part.length===1)return[null];
+      const h=part.length>>1;return(await Promise.all([safe(part.slice(0,h)),safe(part.slice(h))])).flat();
+    });
+    return(await Promise.all(parts.map(safe))).flat();
   }
   async function probe(u){
     try{
@@ -128,23 +135,28 @@ export function createEngine(chainKey){
   async function quotes(legs,block){
     const res=Array(legs.length).fill(0n),v3=[];
     legs.forEach((l,i)=>{if(!l.a)return;if(l.p.v===2)res[i]=l.back?quoteV2(l.a,l.p.ry,l.p.rx):quoteV2(l.a,l.p.rx,l.p.ry);else v3.push(i)});
-    if(v3.length){const r=await multi(v3.map(i=>quoteCall(legs[i].p,legs[i].back,legs[i].a)),block);v3.forEach((i,k)=>{if(r[k])res[i]=word(r[k],0)})}
+    if(v3.length){const r=await multi(v3.map(i=>quoteCall(legs[i].p,legs[i].back,legs[i].a)),block,15);v3.forEach((i,k)=>{if(r[k])res[i]=word(r[k],0)})}
     return res;
   }
-  async function run(items,block){ // items: [{c,x}] -> i.a = suma finala
+  // probe: la suma cea mai mica, un fond care da cu peste 5% sub pretul afisat este gol; il ignoram 10 minute
+  async function run(items,block,probe){ // items: [{c,x}] -> i.a = suma finala
     for(const i of items)i.a=i.x;
     for(let k=0;k<3;k++){
       const go=items.filter(i=>i.c.legs[k]);if(!go.length)break;
-      const o=await quotes(go.map(i=>({...i.c.legs[k],a:i.a})),block);go.forEach((i,j)=>i.a=o[j]);
+      const o=await quotes(go.map(i=>({...i.c.legs[k],a:i.a})),block);go.forEach((i,j)=>{
+        const {p,back}=i.c.legs[k],f=p.rate*10**(p.y.dec-p.x.dec);
+        if(probe&&i.a&&Number(o[j])<.95*(1-p.fee/1e6)*(back?Number(i.a)/f:Number(i.a)*f)-2)p.dead=Date.now()+6e5;
+        i.a=o[j];
+      });
     }
   }
-  async function evalSizes(items,block){
-    await run(items,block);
+  async function evalSizes(items,block,probe){
+    await run(items,block,probe);
     for(const {c,x,a} of items){const p=a-x;if(a&&(c.p===undefined||p>c.p)){c.p=p;c.x=x}}
   }
   function setRates(all,st){ // rate = cati y pentru 1 x
     all.forEach((p,i)=>{
-      p.rate=0;if(!st[i])return;
+      p.rate=0;if(!st[i]||p.dead>Date.now())return;
       let r;
       if(p.v===2){const a=word(st[i],0),b=word(st[i],1);[p.rx,p.ry]=p.x0?[a,b]:[b,a];r=Number(p.ry)/Number(p.rx)}
       else{const s=Number(word(st[i],0))/2**96;r=p.x0?s*s:1/(s*s)}
@@ -168,26 +180,36 @@ export function createEngine(chainKey){
     const t0=performance.now(),block=await rpc("eth_getBlockByNumber",["latest",false]),n=Number(block.number),tag=block.number;
     if(n<=G.last)return null;
     const [all,{price,l1}]=await Promise.all([G.prices(tag),gas(block,tip)]),by=(a,b)=>b.mar-a.mar;
-    let two=[],tri=[];
-    const rows=G.markets.map(m=>{
-      const ps=m.pools.filter(p=>p.rate),cs=[];
-      for(const b of ps)for(const s of ps)if(b!==s)cs.push(route(m,[{p:b,back:false},{p:s,back:true}]));
-      cs.sort(by);two.push(...cs.filter(c=>c.mar>0).slice(0,3));
-      const top=back=>ps.map(p=>({p,back})).sort((a,b)=>keep(b)-keep(a))[0];
-      m.buy=top(false);m.sell=top(true);
-      return{m,ps,cs,top:cs[0]};
-    }).filter(r=>r.top);
-    for(const p of G.cross)if(p.rate&&!(p.skip>n)&&p.x.buy&&p.y.buy)tri.push(route(p.y,[p.x.buy,{p,back:false},p.y.sell]),route(p.y,[p.y.buy,{p,back:true},p.x.sell]));
-    tri.sort(by);
-    let cand=[...two.sort(by).slice(0,7),...tri.filter(c=>c.mar>0).slice(0,7)];
-    if(cand.length){
-      await evalSizes(cand.flatMap(c=>C.sizes.map(x=>({c,x}))),tag);
-      const more=cand.filter(c=>c.p>0n);
-      if(more.length)await evalSizes(more.flatMap(c=>[60n,75n,85n,120n,140n,170n].map(k=>({c,x:c.x*k/100n}))),tag);
+    let two,tri,rows,cand;
+    for(let round=0;round<5;round++){
+      two=[];tri=[];
+      rows=G.markets.map(m=>{
+        const ps=m.pools.filter(p=>p.rate),cs=[];
+        for(const b of ps)for(const s of ps)if(b!==s)cs.push(route(m,[{p:b,back:false},{p:s,back:true}]));
+        cs.sort(by);two.push(...cs.filter(c=>c.mar>0).slice(0,3));
+        const top=back=>ps.map(p=>({p,back})).sort((a,b)=>keep(b)-keep(a))[0];
+        m.buy=top(false);m.sell=top(true);
+        return{m,ps,cs,top:cs[0]};
+      }).filter(r=>r.top);
+      for(const p of G.cross)if(p.rate&&p.x.buy&&p.y.buy)tri.push(route(p.y,[p.x.buy,{p,back:false},p.y.sell]),route(p.y,[p.y.buy,{p,back:true},p.x.sell]));
+      tri.sort(by);
+      cand=[...two.sort(by).slice(0,5),...tri.filter(c=>c.mar>0).slice(0,5)];
+      if(!cand.length)break;
+      await evalSizes(cand.map(c=>({c,x:C.sizes[0]})),tag,true);
+      const dead=all.filter(p=>p.rate&&p.dead>Date.now());if(!dead.length)break;
+      for(const p of dead)p.rate=0;
     }
-    // fond practic gol: pretul afisat arata bine, dar si suma cea mai buna pierde peste 2%
-    for(const c of cand)if(c.p===undefined||c.p<-c.x/50n){c.bad=true;if(c.legs.length===3)c.legs[1].p.skip=n+300}
-    cand=cand.filter(c=>!c.bad);tri=tri.filter(c=>!c.bad);
+    // marim suma doar cat timp profitul creste
+    let grow=cand.filter(c=>c.p>0n);
+    for(let i=1;i<C.sizes.length&&grow.length;i+=3){
+      const z=C.sizes.slice(i,i+3);await evalSizes(grow.flatMap(c=>z.map(x=>({c,x}))),tag);
+      grow=grow.filter(c=>c.x===z.at(-1));
+    }
+    const more=cand.filter(c=>c.p>0n);
+    if(more.length)await evalSizes(more.flatMap(c=>[60n,75n,120n,150n].map(k=>({c,x:c.x*k/100n}))),tag);
+    // ce tot pierde peste 2% la suma cea mai buna nu este o ocazie
+    for(const c of cand)if(c.p===undefined||c.p<-c.x/50n)c.bad=true;
+    cand=cand.filter(c=>!c.bad);tri=tri.filter(c=>!c.bad&&c.legs.every(l=>l.p.rate));
     for(const r of rows)r.top=r.cs.find(c=>!c.bad)||r.top;
     for(const c of cand)c.net=c.p-cost(c,price,l1);
     const good=cand.sort((a,b)=>a.net<b.net?1:-1);
