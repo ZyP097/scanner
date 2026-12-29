@@ -1,95 +1,131 @@
-// Agent automat: urmareste retelele cu gas mic si noteaza ocaziile gasite.
+// Agent automat: urmareste mai multe retele cu gas mic si noteaza ocaziile gasite si cat rezista.
 // Nu are chei, nu semneaza si nu trimite tranzactii: totul este simulat.
+//   node agent.mjs rezultate.json            porneste cate un proces pentru fiecare retea
 import fs from "node:fs";
+import {fork} from "node:child_process";
 import {CHAINS,createEngine,pathText,host} from "./engine.js";
-const NETS=["base","op","arb"],VERSION=4;
-const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),end=Date.now()+minutes*60000;
-let db={};try{db=JSON.parse(fs.readFileSync(file,"utf8"))}catch{}
-if(db.v!==VERSION)db={v:VERSION,since:Date.now(),runs:0,chains:Object.fromEntries(NETS.map(k=>[k,{tokens:db.chains?.[k]?.tokens||[]}])),finds:[]};
-const eth=v=>Number(v)/1e18,wait=ms=>new Promise(f=>setTimeout(f,ms)),log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
+import {NETS} from "./nets.js";
+const VERSION=5,wait=ms=>new Promise(f=>setTimeout(f,ms)),eth=v=>Number(v)/1e18,log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
+const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return d}};
 
+// ---------- procesul unei retele ----------
+async function child({key,list,px,rpcs,minutes,self}){
+  const N=NETS[key],main=!!N.main,G=createEngine(main?key:{...N,rpcs:[]}),C=G.chain;if(main)C.v4=N.v4;
+  const s={looks:0,changes:0,plus:0,all:0,held:0,sum:0,h3:0,s3:0,h10:0,s10:0,won:0,wonMs:0,wonTip:0,wonNet:0,min:0,best:null,lastErr:null,hours:{}},finds=[],tracks=[];
+  const open=new Map(),until=Date.now()+(minutes+6)*60000;let end=0,started=0,fails=0,first=true;
+  while(Date.now()<(end||until)){
+    const t=Date.now();
+    try{
+      if(!G.url||fails>=5){await G.connect("",rpcs);s.tested=G.servers.length;fails=0;if(!main&&!C.block0){await G.learnChain();C.block0=1}if(G.markets)await G.bench()}
+      if(!end){
+        if(!await G.wrapOK())throw Error("moneda retelei nu poate fi impachetata");
+        if(main)await G.ready();
+        const got=await G.adopt(list,px);G.prune();if(!G.pools().length)throw Error("niciun fond utilizabil din "+list.length);
+        await G.bench();
+        Object.assign(s,{servers:G.ranked.map(x=>({h:host(x.u),ms:x.ms})),nTok:G.markets.length,pools:G.pools().length,block:Math.round(C.block),hold:C.hold,simOK:G.simOK});
+        if(self){const n={};for(const p of G.pools()){const k=p.name.replace(/ [\d,]+%$/,"")+" ["+p.t+"]";n[k]=(n[k]||0)+1}s.dex=n;s.got=got}
+        log(N.name,"gata:",s.nTok,"tokenuri,",s.pools,"fonduri din",list.length,"adrese, bloc",s.block,"ms, servere",G.ranked.map(x=>host(x.u)+" "+x.score).slice(0,4).join(", "),"stare",G.tag);
+        started=Date.now();end=started+minutes*60000;
+      }
+      const r=await G.scan({tip:0n});s.looks++;fails=0;
+      if(r){
+        if(!r.same)s.changes++;s.routes=r.routes;s.gas=Number(r.price)/1e9;s.usd=G.usd()||px;
+        if(r.best&&(s.best===null||eth(r.best.net)>s.best)){s.best=eth(r.best.net);s.bestPath=pathText(r.best)}
+        if(!r.same)for(const k of open.keys())if(!r.keys.has(k))open.delete(k);
+        for(const c of r.good)if(c.net>0n&&!open.has(c.key)){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
+          const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
+          open.set(c.key,pools);if(dup)continue;
+          s.plus++;s.all+=eth(c.net);const hh=s.hours[new Date(r.at).getUTCHours()]??=[0,0];hh[0]++;hh[1]+=eth(c.net);
+          const f={at:r.at,chain:key,n:r.n,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};if(first)f.old=true;finds.push(f); // old: era deja acolo cand am inceput
+          tracks.push(G.track(c,r.at).then(async v=>{
+            f.ms=v.ms;f.after=v.after===null?null:eth(v.after);const at=t=>eth(v.at[t]??0n);
+            if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}
+            if(v.ms>=3000){s.h3++;s.s3+=at(3000);f.at3=at(3000)}
+            if(v.ms>=10000){s.h10++;s.s10+=at(10000);f.at10=at(10000)}
+            if(v.ms>=10000)return;
+            await wait(3000);const w=await G.winner(c,r.n);if(!w)return; // cine a luat-o si cat a platit
+            f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;s.wonTip+=w.tip;s.wonNet+=f.net}
+          }).catch(e=>{s.lastErr=e.message.slice(0,140)}));
+        }
+        if(!r.same)first=false;
+      }
+    }catch(e){fails++;s.lastErr=e.message.slice(0,140);if(fails%5===1)log(N.name,G.url&&host(G.url),e.message.slice(0,200));if(!end)G.url=null;await wait(1500)}
+    await wait(Math.max(10,C.every-(Date.now()-t)));
+  }
+  if(started){
+    s.min=(Math.min(Date.now(),end)-started)/60000;await Promise.race([Promise.all(tracks),wait(45000)]);
+    if(self)try{let r;for(let k=0;k<12&&!r;k++){r=await G.scan({full:true,tip:0n});await wait(400)}if(r)s.top=r.good.slice(0,6).map(c=>`${pathText(c)} | est ${c.est.toPrecision(3)} sim ${eth(c.net).toPrecision(3)} suma ${eth(c.x).toPrecision(3)}`)}catch{}
+  }
+  s.reads=G.stat.reads;s.stale=G.stat.stale;return{s,finds};
+}
+
+// ---------- surse publice ----------
+async function json(u,ms=20000){const r=await fetch(u,{signal:AbortSignal.timeout(ms),headers:{accept:"application/json"}});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
 // serverele publice din Chainlist, fara chei si fara urmarire declarata
 async function publicServers(){
   try{
-    const r=await fetch("https://chainlist.org/rpcs.json",{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error("HTTP "+r.status);
-    const all=await r.json();
-    return Object.fromEntries(NETS.map(k=>[k,(all.find(c=>c.chainId===CHAINS[k].id)?.rpc||[]).filter(x=>x.tracking!=="yes").map(x=>x.url||x)
-      .filter(u=>typeof u==="string"&&/^https:\/\/[^${}@]+$/.test(u)).map(u=>u.replace(/\/$/,"")).slice(0,60)]));
+    const all=await json("https://chainlist.org/rpcs.json",30000);
+    return Object.fromEntries(Object.entries(NETS).map(([k,n])=>[k,(all.find(c=>c.chainId===(n.id??CHAINS[k].id))?.rpc||[]).filter(x=>x.tracking!=="yes").map(x=>x.url||x)
+      .filter(u=>typeof u==="string"&&/^https:\/\/[^${}@]+$/.test(u)).map(u=>u.replace(/\/$/,"")).slice(0,50)]));
   }catch(e){log("Chainlist",e.message);return{}}
 }
-// Tokenuri noi pentru rularea urmatoare, cate o retea pe rulare: cele mai tranzactionate in pereche cu ETH
-// (GeckoTerminal, lichiditate peste 20.000 USD) si lista publica Uniswap. Cele fara fonduri bune sunt ignorate la incarcare.
-async function popular(C){
-  const vol=new Map();
-  for(let p=1;p<=6&&Date.now()<end-20000;p++){
-    try{
-      const r=await fetch(`https://api.geckoterminal.com/api/v2/networks/${C.gecko}/tokens/0x${C.weth}/pools?page=${p}`,{headers:{accept:"application/json"}});
-      if(!r.ok)throw Error("HTTP "+r.status);
-      for(const x of(await r.json()).data){
-        if(Number(x.attributes.reserve_in_usd)<20000)continue;
-        for(const k of ["base_token","quote_token"]){
-          const a=x.relationships[k].data.id.split("_").pop().toLowerCase().replace(/^0x/,"");
-          if(/^[0-9a-f]{40}$/.test(a)&&!/^0+$/.test(a)&&a!==C.weth)vol.set(a,(vol.get(a)||0)+Number(x.attributes.volume_usd?.h24||0));
-        }
+// fondurile unei retele din DexScreener: pornim de la moneda ei si mergem din token in token
+async function crawl(key,max=60){
+  const N=NETS[key],ZERO="0".repeat(40),pools=new Map(),toks=new Map(),done=new Set(),hex=a=>(a||"").toLowerCase().replace(/^0x/,"");let w=N.weth||CHAINS[key]?.weth||null,px=0,err=0;
+  const ask=async t=>{
+    done.add(t);
+    for(let k=0;k<4;k++){try{
+      for(const p of await json(`https://api.dexscreener.com/token-pairs/v1/${N.slug}/0x${t}`)){
+        const a=hex(p.pairAddress),q=[p.baseToken,p.quoteToken],liq=p.liquidity?.usd||0,vol=p.volume?.h24||0;if(!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(a)||liq<2000)continue;
+        pools.set(a,{a,n:p.dexId.replace(/^0x.*/,"DEX")+(p.labels?.length?" "+p.labels[0]:""),liq});
+        for(const x of q){const h=hex(x.address);if(!/^[0-9a-f]{40}$/.test(h))continue;const o=toks.get(h)||{h,s:x.symbol,liq:0,v:0};o.liq+=liq;o.v+=vol;toks.set(h,o)}
+        if((hex(q[0].address)===w||hex(q[0].address)===ZERO)&&Number(p.priceUsd))px=Number(p.priceUsd);
       }
-    }catch(e){log(C.name,"GeckoTerminal",e.message);await wait(20000)}
-    await wait(12000); // limita serviciului gratuit
-  }
-  return[...vol].sort((a,b)=>b[1]-a[1]).map(x=>x[0]).slice(0,60);
+      break;
+    }catch(e){err++;await wait(/429/.test(e.message)?8000:1000)}}
+    await wait(230); // limita serviciului: 300 de cereri pe minut
+  };
+  for(const t of [w,ZERO])if(t)await ask(t);
+  if(!w){const c=[...toks.values()].filter(o=>o.s==="W"+N.sym).sort((a,b)=>b.liq-a.liq)[0];if(c){w=c.h;await ask(w)}}
+  while(done.size<max){const t=[...toks.values()].filter(o=>!done.has(o.h)).sort((a,b)=>b.liq+b.v-a.liq-a.v)[0];if(!t)break;await ask(t.h)}
+  if(!w&&toks.size){const c=[...toks.values()].filter(o=>o.s==="W"+N.sym).sort((a,b)=>b.liq-a.liq)[0];if(c)w=c.h}
+  return{w,px,at:Date.now(),err,list:[...pools.values()].sort((a,b)=>b.liq-a.liq).slice(0,450).map(({a,n})=>({a,n}))};
 }
-async function uniswapList(){
-  try{
-    const r=await fetch("https://tokens.uniswap.org",{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error("HTTP "+r.status);
-    const l=(await r.json()).tokens;return Object.fromEntries(NETS.map(k=>[k,l.filter(t=>t.chainId===CHAINS[k].id).map(t=>t.address.toLowerCase().slice(2))]));
-  }catch(e){log("lista Uniswap",e.message);return{}}
+
+// ---------- procesul principal ----------
+async function parent(){
+  const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),self=!!process.env.SELFTEST,par=Number(process.env.PARALLEL||4);
+  let db=read(file,{});if(db.v!==VERSION)db={v:VERSION,since:Date.now(),runs:0,chains:{},finds:[]};
+  const keys=(process.env.NETS?process.env.NETS.split(","):db.pick||["base","arb","op"]).filter(k=>NETS[k]);log("retele:",keys.join(" "));
+  const more=await publicServers(),ready=[],jobs=[];let crawling=true;
+  const crawler=(async()=>{for(const k of keys){
+    const c=db.chains[k]??={};
+    if(!c.list||Date.now()-(c.listAt||0)>8*3600e3)try{const r=await crawl(k);log(NETS[k].name,"DexScreener:",r.list.length,"fonduri, pret",r.px,"erori",r.err);if(r.list.length){c.list=r.list;c.px=r.px;c.w=r.w;c.listAt=r.at}}catch(e){log(NETS[k].name,"DexScreener",e.message)}
+    ready.push(k);
+  }crawling=false})();
+  const worker=async()=>{
+    while(crawling||ready.length){
+      const k=ready.shift();if(!k){await wait(300);continue}
+      const c=db.chains[k];if(!c.list?.length){c.lastErr="fara fonduri in DexScreener";continue}
+      const res=await new Promise(f=>{
+        const p=fork(process.argv[1],["child"]);let out=null;const kill=setTimeout(()=>p.kill("SIGKILL"),(minutes+9)*60000);
+        p.on("message",m=>{if(m==="gata?")p.send({key:k,list:c.list,px:c.px,w:c.w,rpcs:more[k]||[],minutes,self});else{out=m;p.kill()}});
+        p.on("exit",()=>{clearTimeout(kill);f(out)});
+      });
+      if(!res){c.lastErr="procesul s-a oprit";continue}
+      const {s,finds}=res;for(const x of ["looks","changes","plus","all","held","sum","h3","s3","h10","s10","won","wonMs","wonTip","wonNet","min"])c[x]=(c[x]||0)+(s[x]||0);
+      for(const [h,v] of Object.entries(s.hours)){const o=(c.hours??={})[h]??=[0,0];o[0]+=v[0];o[1]+=v[1]}
+      if(s.best!==null&&(c.best==null||s.best>c.best)){c.best=s.best;c.bestPath=s.bestPath}
+      for(const x of ["servers","tested","nTok","pools","routes","block","hold","usd","gas","lastErr","reads","stale","dex","got","top","simOK"])if(s[x]!==undefined)c[x]=s[x];
+      c.lastAt=Date.now();db.finds.unshift(...finds.reverse());
+      log(NETS[k].name,JSON.stringify({...s,servers:undefined,dex:undefined,top:undefined,hours:undefined}));
+    }
+  };
+  for(let i=0;i<par;i++)jobs.push(worker());await Promise.all([crawler,...jobs]);
+  db.runs++;db.last=Date.now();db.finds=db.finds.sort((a,b)=>b.at-a.at).slice(0,400);
+  fs.writeFileSync(file,JSON.stringify(db));process.exit(0);
 }
-async function watch(key,more,known=[]){
-  const G=createEngine(key),C=G.chain,s=db.chains[key]??={};
-  for(const k of ["looks","changes","plus","held","sum","all","min","won","wonMs","wonTip","wonNet"])s[k]??=0;s.best??=null;s.lastErr=null;
-  const open=new Map(),tracks=[];let started=0,fails=0;
-  while(Date.now()<end){
-    const t=Date.now();
-    try{
-      if(!G.url||fails>=5){await G.connect("",more);s.tested=G.servers.length;fails=0;if(G.markets)await G.bench()}
-      if(!G.markets){
-        await G.ready([],[...new Set([...(s.tokens||[]),...known])]);await G.bench();
-        s.servers=G.ranked.map(x=>({h:host(x.u),ms:x.ms,score:x.score}));s.live=G.tag==="pending";s.nTok=G.markets.length;s.pools=G.pools().length;
-        if(process.env.SELFTEST)s.selftest=await G.selftest();else delete s.selftest;
-        log(C.name,"gata:",s.nTok,"tokenuri,",s.pools,"fonduri, servere",G.ranked.map(x=>host(x.u)+" "+x.score).join(", "),"simulare",G.simOK,"stare",G.tag);
-      }
-      started||=Date.now();
-      const r=await G.scan();s.looks++;fails=0;
-      if(r){
-        s.changes++;s.routes=r.routes;s.usd=G.usd();
-        if(r.best&&(s.best===null||eth(r.best.net)>s.best)){s.best=eth(r.best.net);s.bestPath=pathText(r.best)}
-        const now=new Map(r.good.filter(c=>c.net>0n).map(c=>[c.key,c]));
-        for(const k of open.keys())if(!now.has(k))open.delete(k);
-        for(const [k,c] of now){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
-          const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
-          open.set(k,pools);if(dup)continue;
-          s.plus++;s.all+=eth(c.net);const hh=((s.hours??={})[new Date(r.at).getUTCHours()]??=[0,0]);hh[0]++;hh[1]+=eth(c.net); // pe ore (UTC): numar si suma
-          const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
-          tracks.push(G.track(c,r.at).then(async v=>{f.ms=v.ms;f.after=v.after===null?null:eth(v.after);if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}
-            await wait(3000);const w=await G.winner(c,r.n);if(!w)return; // cine a luat-o si cat a platit
-            f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;s.wonTip+=w.tip;s.wonNet+=f.net}
-          }).catch(e=>{s.lastErr=e.message.slice(0,120)}));
-        }
-      }
-    }catch(e){fails++;s.lastErr=e.message.slice(0,120);if(fails%5===1)log(C.name,G.url&&host(G.url),e.message.slice(0,200));if(!G.markets)G.url=null;await wait(1000)}
-    await wait(Math.max(10,C.every-(Date.now()-t)));
-  }
-  await Promise.race([Promise.all(tracks),wait(15000)]);
-  if(process.env.SELFTEST&&G.markets)try{ // cele mai bune trasee acum, pentru verificare
-    let r;for(let k=0;k<20&&!r;k++){r=await G.scan({full:true});await wait(300)}
-    if(r)s.top=[`gas ${Number(G.price)/1e9} gwei, l1 ${eth(G.l1)}`,...r.good.map(c=>`${pathText(c)} | est ${c.est.toFixed(7)} sim ${eth(c.net).toFixed(7)} suma ${eth(c.x).toFixed(4)} gas ${c.gas} marja ${(c.mar*100).toFixed(4)}%`)];
-  }catch(e){s.top=[e.message]}
-  s.reads=G.stat.reads;s.stale=G.stat.stale;s.ranked=G.ranked.map(x=>host(x.u)+" "+x.score);
-  if(started)s.min+=(Math.min(Date.now(),end)-started)/60000;
-  log(C.name,JSON.stringify({...s,tokens:undefined}));
-}
-const [more,known]=await Promise.all([publicServers(),uniswapList()]);
-const turn=NETS[db.runs%NETS.length],fresh=popular(CHAINS[turn]).then(l=>{if(l.length>=5)db.chains[turn].tokens=l});
-await Promise.all(NETS.map(k=>watch(k,more[k],known[k])));
-await Promise.race([fresh,wait(30000)]);
-db.runs++;db.last=Date.now();db.minutes=minutes;db.finds=db.finds.slice(0,300);
-fs.writeFileSync(file,JSON.stringify(db));process.exit(0);
+if(process.argv[2]==="child"){
+  process.on("message",async m=>{if(m.w&&!NETS[m.key].main)NETS[m.key].weth=m.w;let r;try{r=await child(m)}catch(e){r={s:{lastErr:e.message,hours:{},best:null},finds:[]}}process.send(r)});
+  process.send("gata?");
+}else parent();

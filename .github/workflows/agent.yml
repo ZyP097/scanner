@@ -1,51 +1,30 @@
-# Agentul ruleaza cate 10 minute. Pentru oprire: fila Actions > Agent > Disable workflow.
-# Pornit manual (Run workflow), poate scana mai mult si poate porni singur un numar limitat de ture.
 name: Agent
 on:
-  schedule:
-    - cron: "12,42 * * * *"
-  workflow_dispatch:
-    inputs:
-      minutes:
-        description: Cate minute sa scaneze
-        default: "10"
-      left:
-        description: Cate ture sa mai porneasca dupa aceasta
-        default: "0"
   push:
-    branches: [main]
-    paths: [agent.mjs, engine.js, sim.js, .github/workflows/agent.yml]
+    branches: [test]
 permissions:
   contents: write
-  actions: write
-concurrency: agent
+concurrency: agent-test
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Scaneaza
-        env:
-          MINUTES: ${{ inputs.minutes || (github.event_name == 'push' && '4') || '10' }}
+      - name: Test
         run: |
-          curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/data/agent.json" -o agent.json || true
-          node agent.mjs agent.json
-      - name: Salveaza rezultatele pe ramura data
+          set -a; . ./test.env; set +a
+          curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/test-data/agent.json" -o agent.json || true
+          node agent.mjs agent.json 2>&1 | tee log.txt
+      - name: Salveaza
+        if: always()
         run: |
-          mkdir out && cp agent.json out/ && cd out
-          git init -q -b data
+          mkdir out && (cp agent.json log.txt out/ || cp log.txt out/) && cd out
+          git init -q -b test-data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add agent.json && git commit -qm "Rezultate agent"
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" push -f "https://github.com/${{ github.repository }}.git" data
-      - name: Porneste tura urmatoare
-        if: ${{ success() && inputs.left && inputs.left != '0' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LEFT: ${{ inputs.left }}
-          MIN: ${{ inputs.minutes }}
-        run: gh workflow run agent.yml --repo "$GITHUB_REPOSITORY" -f minutes="$MIN" -f left="$((LEFT-1))"
+          git add -A && git commit -qm "Rezultate test"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" push -f "https://github.com/${{ github.repository }}.git" test-data
