@@ -1,5 +1,5 @@
 // Lichidarile Aave V3 pe Arbitrum One: cine le ia, cat castiga, cat de repede. Numai citire.
-import { ethers, Rpc, serverList, each, dump, log, hex, num, sleep, T0 } from "./lib.mjs";
+import { ethers, Rpc, serverList, each, dump, log, print, hex, num, sleep, T0 } from "./lib.mjs";
 const env = process.env, DAYS = Number(env.DAYS ?? 30), LIMIT = T0 + Number(env.MINUTES ?? 20) * 60_000, STAGE = env.STAGE ?? "tot";
 const POOL = "0x794a61358D6845594F94dc1DB02A252b5b4814aD", PROVIDER = "0xa97684ead0e402dC232d5A977953DF7ECBaB3CDb", WETH = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", MC3 = "0xcA11bde05977b3631167028862bE2a173976CA11", LANE = "0x5fcb496a31b7AE91e7c9078Ec662bd7A55cd3079";
 const id = ethers.id, low = (a) => a.toLowerCase(), addr = (t) => "0x" + t.slice(-40).toLowerCase(), coder = ethers.AbiCoder.defaultAbiCoder();
@@ -29,8 +29,8 @@ const alive = rpc.all.filter((s) => !s.dead);
   const nw = alive.find((s) => s.new)?.new, od = alive.sort((a, b) => b.range - a.range).find((s) => s.old)?.old;
   await each(alive, 60, async (s) => { for (const [k, h] of [["tbNew", nw], ["tbOld", od]]) if (h) try { const r = await raw(s, "eth_getTransactionReceipt", [h], 10_000); s[k] = r ? ("timeboosted" in r ? String(r.timeboosted) : "lipsa") : "null"; s.rc = r ? 1 : s.rc; } catch (e) { s[k] = "err"; } });
 }
-console.log("SERVER | ms | logs max (gasite) | arhiva zile | timeboosted nou/vechi | erori");
-for (const s of rpc.all.sort((a, b) => a.dead - b.dead || b.range - a.range)) console.log(s.dead ? `x ${s.host} | ${s.last}` : `${s.host} | ${s.ms} | ${s.range} (${s.found}) | ${s.arch} | ${s.tbNew}/${s.tbOld} | L:${s.logErr ?? "-"} A:${s.archErr ?? "-"}`);
+print("SERVER | ms | logs max (gasite) | arhiva zile | timeboosted nou/vechi | erori");
+for (const s of rpc.all.sort((a, b) => a.dead - b.dead || b.range - a.range)) print(s.dead ? `x ${s.host} | ${s.last}` : `${s.host} | ${s.ms} | ${s.range} (${s.found}) | ${s.arch} | ${s.tbNew}/${s.tbOld} | L:${s.logErr ?? "-"} A:${s.archErr ?? "-"}`);
 
 // ---------- 2. intervalul: zile UTC intregi ----------
 const any = () => true, deep = (s) => s.arch >= Math.min(DAYS, 31), semi = (s) => s.arch >= 7;
@@ -81,7 +81,7 @@ try {
   for (let d = 0; d < 4 && level.length; d++) { const q = await mc(level.flatMap((a) => F.map((f) => [a, enc(f)]))), nextL = new Set(); level.forEach((a, i) => { const v = F.map((f, k) => val(q[i * F.length + k], f)); info.set(a, v); for (const x of v.slice(2)) if (x && !info.has(x) && x !== ethers.ZeroAddress) nextL.add(x); }); level = [...nextL]; }
   const text = (a, d = 0) => { const v = info.get(a); if (!v || d > 4) return a; return `${a.slice(0, 10)} "${v[0] ?? ""}" ${v[1] ? "[" + v[1] + "]" : ""}` + v.slice(2).filter(Boolean).map((x) => " > " + text(x, d + 1)).join(""); };
   log(`oracol ${ORACLE}, trezorerie ${TREASURY}, active ${assets.length}`);
-  for (const [a, x] of Object.entries(reserves)) console.log(`ACTIV ${x.s} ${a.slice(0, 10)} dec ${x.dec} prag ${x.lt} bonus ${x.bonus} taxa ${x.fee} pret ${x.px} | ${text(x.src)}`);
+  for (const [a, x] of Object.entries(reserves)) print(`ACTIV ${x.s} ${a.slice(0, 10)} dec ${x.dec} prag ${x.lt} bonus ${x.bonus} taxa ${x.fee} pret ${x.px} | ${text(x.src)}`);
   dump("RES", { ORACLE, TREASURY, reserves, info: Object.fromEntries(info) });
 } catch (e) { log("activele nu s-au putut citi:", e.message); }
 
@@ -99,7 +99,7 @@ const s5 = await each(txs, 48, async (h) => {
     if (NOISE.has(t0)) return [3, TP(t0), A(l.address)];
     return [4, TP(t0 ?? "0x"), A(l.address), l.topics.slice(1).map((x) => x.replace(/^0x0+/, "0x")), l.data.length > 1400 ? l.data.slice(0, 1400) + "+" : l.data]; });
   rec.set(h, { f: A(r.from), t: r.to ? A(r.to) : -1, g: num(r.gasUsed), g1: num(r.gasUsedForL1 ?? 0), p: num(r.effectiveGasPrice), x: num(r.transactionIndex), ty: num(r.type ?? 0), tb: f, logs });
-  if (sampleShown < 1) { sampleShown++; console.log("CHITANTA " + JSON.stringify({ ...r, logsBloom: undefined, logs: r.logs.length })); }
+  if (sampleShown < 1) { sampleShown++; print("CHITANTA " + JSON.stringify({ ...r, logsBloom: undefined, logs: r.logs.length })); }
 }, LIMIT);
 log(`chitante ${rec.size}/${txs.length}`, JSON.stringify(s5.errs), "timeboosted pe servere:", JSON.stringify(tb));
 const evBlocks = [...new Set(ev.map((e) => e.b))]; const s5b = await each(evBlocks, 48, async (b) => { await block(b); }, LIMIT);
@@ -146,7 +146,7 @@ try { // Timeboost: cand a fost ultima licitatie decontata (contractul licitatie
 } catch (e) { log("licitatii:", e.message); }
 const names = topicList.map((t) => [t, topicsSeen[t] || 0]);
 dump("DAT", { FROM, REF, ev, order, blocks: Object.fromEntries([...blocks]), rec: Object.fromEntries(rec), addrs, topics: names, upd, feedNames, who });
-log("cele mai dese evenimente din tranzactii:"); for (const [t, n] of Object.entries(topicsSeen).sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`TOPIC ${t} ${n}`);
+log("cele mai dese evenimente din tranzactii:"); for (const [t, n] of Object.entries(topicsSeen).sort((a, b) => b[1] - a[1]).slice(0, 40)) print(`TOPIC ${t} ${n}`);
 log("servere:", JSON.stringify(alive.map((s) => [s.host, s.ok, s.bad, Math.round(s.lat), s.last])));
 log("gata");
 process.exit(0);
