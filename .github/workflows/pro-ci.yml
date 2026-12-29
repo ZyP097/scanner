@@ -116,3 +116,22 @@ jobs:
       - run: npm run check -w frontend
       - name: Varianta publica, doar citire
         run: npm run build:static -w frontend
+  server:
+    name: Serverul complet (Docker Compose, monitorizare, copie de siguranta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurare de proba
+        run: |
+          cp .env.example .env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/; s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 16)/; s/^ADMIN_TOKEN=.*/ADMIN_TOKEN=$(openssl rand -hex 32)/; s/^GRAFANA_PASSWORD=.*/GRAFANA_PASSWORD=$(openssl rand -hex 16)/" .env
+          mkdir -p backups && chmod 777 backups
+      - run: docker compose build
+      - run: docker compose --profile monitorizare up -d --wait --wait-timeout 180
+      - name: Dashboardul si motorul raspund prin acelasi punct de intrare
+        run: bash scripts/smoke.sh
+      - if: always()
+        run: docker compose ps -a && docker compose logs --tail 40 backend proxy backup
+      - if: always()
+        run: docker compose --profile monitorizare down -v

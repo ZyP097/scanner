@@ -111,6 +111,7 @@ export class Database {
   async sampleMarket(m: { ethUsd: number | null; bestNetUsd: number | null; bestRoute: string | null; bestNetBps: number | null; pools: number; routes: number; scans: number }) {
     await this.q("INSERT INTO market_samples (at, eth_usd, best_net_usd, best_route, best_net_bps, pools, routes, scans) VALUES (now(),$1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", [m.ethUsd, m.bestNetUsd, m.bestRoute, m.bestNetBps, m.pools, m.routes, m.scans]);
   }
+  async realized() { return Number((await this.q("SELECT coalesce(sum(net_usd),0) AS v FROM daily_profit"))[0].v); }
   async sampleGas(gwei: number, block: number | null) { await this.q("INSERT INTO gas_stats (at, gwei, block_number) VALUES (now(),$1,$2) ON CONFLICT DO NOTHING", [gwei, block]); }
 
   async saveEvent(e: SystemEvent) { await this.q("INSERT INTO system_events (at, type, severity, message, data) VALUES ($1,$2,$3,$4,$5)", [ts(e.at), e.type, e.severity, e.message, e.data ? toJson(e.data) : null]); }

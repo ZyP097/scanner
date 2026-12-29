@@ -11,7 +11,8 @@ interface Store extends Data {
 }
 const Context = createContext<Store | null>(null);
 export const useData = () => { const c = useContext(Context); if (!c) throw new Error("Lipseste DataProvider"); return c; };
-const LIVE_ONLY = !SNAPSHOT || !!API, base = API || "http://localhost:4000";
+// "same-origin": dashboardul si motorul stau in spatele aceluiasi server (cum face docker-compose.yml)
+const LIVE_ONLY = !SNAPSHOT || !!API, base = API === "same-origin" ? (typeof window === "undefined" ? "" : window.location.origin) : API || "http://localhost:4000";
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Data>({}), [connected, setConnected] = useState(false), [error, setError] = useState<string | null>(null), [now, setNow] = useState(0);

@@ -313,6 +313,7 @@ export class Engine {
       if (!ok && !this.down.has(name)) { this.down.add(name); this.bus.notify("SERVICE_DOWN", "critical", `${name} nu răspunde`); }
       if (ok && this.down.delete(name)) this.bus.notify("SERVICE_RECOVERED", "info", `${name} funcționează din nou`);
     }
+    this.metrics.set("zyp_execution_blocked", "1 = executia este oprita de siguranta sau de administrator", this.breaker.blocked ? 1 : 0); this.metrics.set("zyp_live_mode", "1 = modul LIVE este pornit", this.mode === "LIVE" ? 1 : 0);
     const gwei = Number(this.gas.lastPriceWei) / 1e9; this.metrics.set("zyp_gas_price_gwei", "Prețul gasului", gwei); this.metrics.set("zyp_pools", "Fonduri urmărite", this.pools.length); this.metrics.set("zyp_pending_transactions", "Tranzacții în așteptare", this.executor.pending);
     if (gwei > this.settings.maxGasPriceGwei) this.bus.notify("GAS_TOO_EXPENSIVE", "warning", `Gasul costă ${human(gwei, 3)} gwei, peste limita de ${human(this.settings.maxGasPriceGwei, 3, 0)}`);
     await this.cache.put("health", { at: Date.now(), db, redis, scan, rpc, mode: this.mode }, 60);
@@ -322,6 +323,8 @@ export class Engine {
     const best = this.marketRows()[0];
     await this.db.sampleMarket({ ethUsd: this.oracle.eth, bestNetUsd: best?.netProfitUsd ?? null, bestRoute: best?.path ?? null, bestNetBps: best?.netBps ?? null, pools: this.pools.length, routes: this.estimates.length, scans: this.scans });
     const gwei = Number(await this.gas.gasPrice()) / 1e9; await this.db.sampleGas(gwei, this.lastBlock);
+    if (best) this.metrics.set("zyp_best_net_bps", "Cel mai bun rezultat net din piata, in puncte de baza din suma", best.netBps);
+    this.metrics.set("zyp_realized_profit_usd", "Profit realizat in LIVE, dupa gas", await this.db.realized());
   }
 
   // ---------- administrare ----------

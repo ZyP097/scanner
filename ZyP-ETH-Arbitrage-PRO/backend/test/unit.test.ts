@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { WebSocketServer } from "ws";
 import { Analyzer, type GapEvent } from "../ai-analyzer/analyzer.js";
@@ -153,6 +156,7 @@ describe("RPC Failure", () => {
 });
 
 describe("Configurare si LIVE", () => {
+  it("secretele pot veni din fisiere, fara sa apara in mediu", () => { const f = join(mkdtempSync(join(tmpdir(), "zyp-")), "token"); writeFileSync(f, "un-token-de-administrator-destul-de-lung-1234\n"); assert.equal(loadEnv({ ADMIN_TOKEN_FILE: f }).ADMIN_TOKEN, "un-token-de-administrator-destul-de-lung-1234"); });
   it("LIVE nu se poate porni din variabile de mediu", () => { assert.throws(() => loadEnv({ EXECUTION_MODE: "LIVE" }), /LIVE nu se pornește/); assert.equal(loadEnv({}).EXECUTION_MODE, "SIMULATION"); assert.equal(loadEnv({}).LIVE_TRADING_ALLOWED, false); });
   it("tokenul de administrator scurt este refuzat", () => assert.throws(() => loadEnv({ ADMIN_TOKEN: "scurt" }), /32/));
   it("lista de verificari este plina de refuzuri cat timp nimic nu este pregatit", () => {

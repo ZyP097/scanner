@@ -1,0 +1,26 @@
+# Un singur punct de intrare pentru dashboard si motor.
+# Implicit asculta doar pe calculatorul serverului (vezi porturile din docker-compose.yml).
+# Pentru un domeniu propriu, cu certificat TLS automat si parola, vezi docs/INSTALARE.md.
+{
+	admin off
+	auto_https disable_redirects
+}
+{$SITE_ADDRESS::8080} {
+	import /etc/caddy/acces*.caddy
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# metricile raman in reteaua interna, pentru Prometheus
+	respond /metrics 404
+	@motor path /api/* /ws /health
+	handle @motor {
+		reverse_proxy backend:4000
+	}
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

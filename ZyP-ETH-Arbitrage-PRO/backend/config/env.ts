@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 
 const list = z.string().transform((v) => v.split(",").map((x) => x.trim()).filter(Boolean));
@@ -31,7 +32,9 @@ const schema = z.object({
 export type Env = z.infer<typeof schema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const clean = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const clean: Record<string, string | undefined> = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  // secretele pot veni si din fisiere (Docker secrets): EXECUTOR_PRIVATE_KEY_FILE=/run/secrets/... in loc de EXECUTOR_PRIVATE_KEY
+  for (const name of Object.keys(schema.shape)) { const file = clean[`${name}_FILE`]; if (file && !clean[name]) { const v = readFileSync(file, "utf8").trim(); if (v) clean[name] = v; } }
   const r = schema.safeParse(clean);
   if (!r.success) throw new Error("Configurare greșită:\n" + r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n"));
   const e = r.data;
