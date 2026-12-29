@@ -54,6 +54,10 @@ Tranzacțiile și jurnalul de securitate rămân pentru totdeauna. Oportunităț
 
 **Tokenuri rămase în contract.** Nu ar trebui să existe. Cu contractul oprit, administratorul le poate recupera cu `emergencyWithdraw`.
 
-**Repornirea serverului în timpul unei tranzacții.** Tranzacția este notată înainte să fie trimisă. La pornire, motorul îi caută rezultatul în rețea și îl trece în istoric.
+**Repornirea serverului în timpul unei tranzacții.** Tranzacția este notată înainte să fie trimisă. După pornire, motorul îi caută rezultatul în rețea la fiecare 5 secunde și îl trece în istoric.
+
+**Baza de date pornește mai târziu decât motorul.** Motorul scanează, dar nu execută nimic până nu își citește setările și opririle salvate.
+
+**Un server RPC rămâne în urmă sau minte.** Dacă numărul blocului stă pe loc, motorul întreabă alt server și îl lasă deoparte pe cel rămas. Un receipt este crezut numai dacă blocul lui există și la alt server, de aceea în LIVE pune cel puțin două în `RPC_URLS`.
 
 **Aave, Uniswap sau Camelot își schimbă contractele.** Verificarea din oră în oră o arată în Setări. Simulările încep să eșueze, deci nu se execută nimic. Actualizează `config/arbitrum.json` numai din documentația oficială.
