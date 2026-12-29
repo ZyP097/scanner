@@ -1,7 +1,2 @@
-# pasii rularii curente
-mkdir -p $P/test/cercetare && cp cercetare/test/*.ts $P/test/cercetare/
-(cd $P && timeout 60 npx hardhat test mocha test/cercetare/prototip.test.ts 2>&1 | grep -E "✔|passing|failing|Error|[0-9]+\)" ) || echo "test local: esuat"
-(cd $P && ARBITRUM_FORK_RPC_URL=http://127.0.0.1:8599 timeout 240 npx hardhat test mocha test/cercetare/prototip-fork.test.ts 2>&1 | grep -v -i "warning\|tstore\|-->\|^ *|\|^$" | tail -40 ) || echo "test pe fork: esuat"
-$T cercetare/surse.ts || echo "surse: esuat"
-MINUTES=27 LABEL="live 1" GAPS_SHOWN=60 $T cercetare/masoara.ts || echo "masoara: esuat"
-timeout 150 $T cercetare/arhiva.ts || echo "arhiva: esuat"
+# pasii rularii curente: aceeasi masuratoare pe ferestre din ultimele 7 zile (cele mai agitate si unele la distante egale)
+HOURS=168 STEP_SEC=600 WINDOWS=4 EVEN=5 WINDOW_MIN=20 BUDGET_MIN=32 MIN_WORTH=0.01 ROUTES_PER_GAP=1 GAPS_SHOWN=10 timeout 2280 $T cercetare/istoric.ts || echo "istoric: esuat"

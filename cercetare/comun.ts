@@ -10,17 +10,19 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const FINAL = /revert|out of gas|insufficient funds|invalid opcode|intrinsic gas/i;
 const BEHIND = /header not found|block not found|unknown block|not found|out of range|missing trie|state .*(unavailable|discarded|not available)|no state|cannot query|after last accepted|greater than|ahead|pruned|historical|unsupported block|requested block/i;
 
-interface Server { url: string; host: string; off: number; fails: number; ok: number; bad: number; behind: number; ms: number; noOverride: boolean; last: string }
+interface Server { url: string; host: string; off: number; fails: number; ok: number; bad: number; behind: number; ms: number; noOverride: boolean; empty: number; last: string }
 
 /** Cererile pleaca pe rand la mai multe servere publice; un server care refuza ia o pauza. Aceeasi interfata ca furnizorul motorului (send, callWithOverride). */
 export class Rotation {
   readonly servers: Server[]; private turn = 0; retries = 0; failed = 0;
-  constructor(urls = PUBLIC, private readonly timeoutMs = 5_000) { this.servers = urls.map((url) => ({ url, host: new URL(url).host, off: 0, fails: 0, ok: 0, bad: 0, behind: 0, ms: 0, noOverride: false, last: "" })); }
+  constructor(urls = PUBLIC, private readonly timeoutMs = 5_000) { this.servers = urls.map((url) => ({ url, host: new URL(url).host, off: 0, fails: 0, ok: 0, bad: 0, behind: 0, ms: 0, noOverride: false, empty: 0, last: "" })); }
 
   async send(method: string, params: unknown[], tries = 10, override = false): Promise<any> {
     let last = "niciun server", id = ++this.turn;
     for (let k = 0; k < tries; k++) {
-      const now = Date.now(), able = this.servers.filter((s) => !override || !s.noOverride), up = able.filter((s) => s.off <= now), list = up.length ? up : able, s = list[(id + k) % list.length];
+      const able = this.servers.filter((s) => !override || !s.noOverride); if (!able.length) break;
+      const soonest = Math.min(...able.map((s) => s.off)) - Date.now(); if (soonest > 0) await sleep(Math.min(4_000, soonest) + Math.random() * 60); // toate sunt in pauza: asteptam, nu insistam
+      const now = Date.now(), up = able.filter((s) => s.off <= now), list = up.length ? up : able, s = list[(id + k) % list.length];
       if (k) this.retries++;
       const t = performance.now();
       try {
@@ -32,8 +34,8 @@ export class Rotation {
           if (FINAL.test(why)) { const e: any = new Error(j.error.message ?? why); e.final = true; e.data = j.error.data; throw e; }
           throw new Error(j.error.message ?? `HTTP ${r.status}`);
         }
-        if (j.result === undefined || (method === "eth_call" && j.result === "0x")) { if (override) s.noOverride = true; throw new Error(`raspuns gol${override ? " la cod imprumutat" : ""}`); }
-        s.fails = 0; s.ok++; s.ms = s.ms ? s.ms * 0.9 + (performance.now() - t) * 0.1 : performance.now() - t; return j.result;
+        if (j.result === undefined || (method === "eth_call" && j.result === "0x")) { if (override && ++s.empty >= 5) s.noOverride = true; throw new Error(`raspuns gol${override ? " la cod imprumutat" : ""}`); }
+        s.fails = 0; s.ok++; if (override) s.empty = 0; s.ms = s.ms ? s.ms * 0.9 + (performance.now() - t) * 0.1 : performance.now() - t; return j.result;
       } catch (e: any) {
         if (e.final) throw e;
         s.bad++; s.fails++; s.last = String(e.message).slice(0, 80); last = `${s.host}: ${s.last}`; s.off = Date.now() + Math.min(15_000, 200 * 2 ** Math.min(7, s.fails));
@@ -41,7 +43,7 @@ export class Rotation {
     }
     this.failed++; throw new Error(`toate serverele au esuat: ${last}`);
   }
-  callWithOverride(tx: object, block: string, overrides: object) { return this.send("eth_call", [tx, block, overrides], 10, true); }
+  callWithOverride(tx: object, block: string, overrides: object) { return this.send("eth_call", [tx, block, overrides], 14, true); }
   report() { return this.servers.map((s) => `${s.host}: ${s.ok} ok, ${s.bad} esuate, ${s.behind} in urma, ${s.ms.toFixed(0)} ms${s.noOverride ? ", fara cod imprumutat" : ""}${s.last ? ` (${s.last})` : ""}`).join("\n  "); }
 }
 
