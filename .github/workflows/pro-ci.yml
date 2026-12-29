@@ -39,13 +39,21 @@ jobs:
           echo "ARBITRUM_FORK_RPC_URL=http://127.0.0.1:8599" >> "$GITHUB_ENV"
           sleep 2
           curl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8599
-      - run: npm run test:fork
+      - name: Toate testele contractelor, cu raport pentru lista de activare LIVE
+        run: npm run test:report
       - run: npx hardhat run scripts/verify-addresses.ts --network fork
+      - name: Repetitia publicarii, pe o copie a retelei
+        run: npx hardhat run scripts/deploy.ts --network fork
       - if: always()
         run: curl -sS http://127.0.0.1:8599
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: adrese, path: ZyP-ETH-Arbitrage-PRO/docs/ADRESE.md, if-no-files-found: ignore }
+        with:
+          name: rapoarte
+          path: |
+            ZyP-ETH-Arbitrage-PRO/docs/ADRESE.md
+            ZyP-ETH-Arbitrage-PRO/reports/tests.json
+          if-no-files-found: ignore
   backend:
     name: Backend (logica si cap-coada, cu PostgreSQL si Redis)
     runs-on: ubuntu-latest
@@ -135,3 +143,17 @@ jobs:
         run: docker compose ps -a && docker compose logs --tail 40 backend proxy backup
       - if: always()
         run: docker compose --profile monitorizare down -v
+  static:
+    name: Analiza statica (Slither) si acoperirea testelor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: pip install --quiet slither-analyzer==0.11.6 solc-select && solc-select install 0.8.24 && solc-select use 0.8.24
+      - run: npm run static-analysis
+      - run: npm run coverage
+      - name: Vulnerabilitati cunoscute in dependintele care ajung pe server
+        run: npm audit --omit=dev --audit-level=high

@@ -31,7 +31,8 @@ export default defineConfig({
   },
   networks: {
     // retea locala cu chain ID-ul Arbitrum, fiindca acest contract refuza orice alta retea
-    local: { type: "edr-simulated", chainType: "generic", chainId: 42161, hardfork: "cancun", allowUnlimitedContractSize: false },
+    // limita de marime este cea reala; la masurarea acoperirii codul instrumentat este mai mare, deci acolo se ridica (npm run coverage)
+    local: { type: "edr-simulated", chainType: "generic", chainId: 42161, hardfork: "cancun", allowUnlimitedContractSize: process.env.COVERAGE === "1" },
     // nodul local pornit de scripts/local-world.ts sau de "hardhat node"
     localhost: { type: "http", chainType: "generic", chainId: 42161, url: process.env.LOCAL_RPC_URL ?? "http://127.0.0.1:8545" },
     lens: { type: "edr-simulated", chainType: "generic", chainId: 42161, hardfork: "cancun", allowUnlimitedContractSize: true },

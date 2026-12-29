@@ -16,7 +16,8 @@
     "test:security": "hardhat test mocha test/security/reentrancy.test.ts && hardhat test solidity",
     "test:fork": "hardhat test mocha test/fork/arbitrum.test.ts",
     "test:report": "node scripts/test-report.mjs",
-    "coverage": "hardhat test mocha test/unit/ZyPArbitrage.test.ts test/security/reentrancy.test.ts --coverage"
+    "coverage": "COVERAGE=1 hardhat test mocha test/unit/ZyPArbitrage.test.ts test/security/reentrancy.test.ts test/integration/realDex.test.ts --coverage",
+    "static-analysis": "bash scripts/static-analysis.sh"
   },
   "dependencies": {
     "@openzeppelin/contracts": "5.6.1",

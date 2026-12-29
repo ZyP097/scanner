@@ -24,9 +24,7 @@ RUN npm ci --omit=dev -w backend --no-audit --no-fund --ignore-scripts
 FROM node:22-slim
 ENV NODE_ENV=production API_HOST=0.0.0.0
 WORKDIR /app
-COPY --from=deps /app/node_modules node_modules
-COPY --from=deps /app/package.json ./
-COPY --from=build /app/backend/package.json backend/
+COPY --from=deps /app ./
 COPY --from=build /app/backend/dist backend/dist
 USER node
 EXPOSE 4000
