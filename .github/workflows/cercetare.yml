@@ -1,0 +1,27 @@
+name: Cercetare
+# Masuratori pe reteaua reala, numai citire: nicio cheie, nicio tranzactie. Ruleaza doar pe ramurile cercetare-*.
+on:
+  push:
+    branches: ["cercetare-*"]
+permissions:
+  contents: read
+concurrency:
+  group: cercetare-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  masoara:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npx hardhat build
+        working-directory: ZyP-ETH-Arbitrage-PRO
+      - name: Masuratoarea
+        run: |
+          (cd ZyP-ETH-Arbitrage-PRO && node scripts/rpc-proxy.mjs 8599 > /tmp/rpc-proxy.log 2>&1 &)
+          sleep 2
+          bash cercetare/run.sh
+      - if: always()
+        run: curl -sS http://127.0.0.1:8599 || true
