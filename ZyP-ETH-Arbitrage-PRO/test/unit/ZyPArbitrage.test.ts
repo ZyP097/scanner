@@ -269,6 +269,26 @@ describe("Expired Deadline", () => {
   });
 });
 
+describe("Opportunity Gone", () => {
+  const [UNI, ALGEBRA, V2] = [0, 1, 2], MAX = 2n ** 256n - 1n;
+  it("pretul s-a mutat: se opreste inainte de imprumut, cu o mica parte din gas", async () => {
+    const pool = await ethers.deployContract("MockPoolPrice"), full = (await (await run(await s.request(s.cheapFirst, s.e18(1)))).wait()).gasUsed;
+    for (const kind of [UNI, ALGEBRA, V2]) {
+      await pool.set(1_000n); await run(await s.request(s.cheapFirst, s.e18(1), { guards: [{ pool: pool.target, kind, min: 990n, max: MAX }] })); // in limite: trece
+      const down = await s.request(s.cheapFirst, s.e18(1), { guards: [{ pool: pool.target, kind, min: 990n, max: MAX }] }), up = await s.request(s.cheapFirst, s.e18(1), { guards: [{ pool: pool.target, kind, min: 0n, max: 1_010n }] });
+      await pool.set(989n); await expect(run(down)).to.be.revertedWithCustomError(s.zyp, "OpportunityGone").withArgs(pool.target, 989n);
+      await pool.set(1_011n); await expect(run(up)).to.be.revertedWithCustomError(s.zyp, "OpportunityGone").withArgs(pool.target, 1_011n);
+      await on(s.zyp, s.executor).execute(up, { gasLimit: 1_000_000 }).catch(() => {}); const [hash] = (await ethers.provider.getBlock("latest"))!.transactions, receipt = await ethers.provider.getTransactionReceipt(hash); expect(receipt!.status).to.equal(0); expect(receipt!.gasUsed * 4n).to.be.lessThan(full);
+    }
+  });
+  it("protectia doar opreste: un fond ales gresit sau fara cod anuleaza tranzactia, nu ocoleste nimic", async () => {
+    const guard = (pool: any) => ({ pool, kind: UNI, min: 0n, max: MAX });
+    await expect(run(await s.request(s.cheapFirst, s.e18(1), { guards: [guard(s.weth.target)] }))).to.be.revert(ethers); await expect(run(await s.request(s.cheapFirst, s.e18(1), { guards: [guard(s.attacker.address)] }))).to.be.revert(ethers);
+    const pool = await ethers.deployContract("MockPoolPrice"); await expect(run(await s.request(s.cheapFirst, s.e18(1), { guards: Array(6).fill(guard(pool.target)) }))).to.be.revertedWithCustomError(s.zyp, "InvalidRoute");
+    await expect(run(await s.request(s.cheapFirst, s.e18(1), { guards: [guard(pool.target)], minProfit: s.e18(5) }))).to.be.revertedWithCustomError(s.zyp, "InsufficientProfit"); // celelalte verificari raman
+  });
+});
+
 describe("Low Liquidity", () => {
   it("un fond care consuma doar o parte din suma anuleaza tranzactia", async () => {
     const r = await s.request(s.cheapFirst, s.e18(1));

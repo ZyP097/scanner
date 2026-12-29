@@ -54,7 +54,7 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     const now = (await ethers.provider.getBlock("latest"))!.timestamp;
     const request = (adapters: any[]) => ({
       opportunityId: ethers.id("integrare"), asset: f.weth.target, amount, minProfit: 1n, deadline: now + 120,
-      steps: hops.map((h, i) => ({ adapter: adapters[i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: min(q.outs[i]), data: h.data })),
+      steps: hops.map((h, i) => ({ adapter: adapters[i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: min(q.outs[i]), data: h.data })), guards: [],
     });
     const limits = { maxSlippageBps: 50, maxPriceDeviationBps: 200, minProfit: 1n };
     const one = ethers.zeroPadValue("0x01", 20), two = ethers.zeroPadValue("0x02", 20);
@@ -69,6 +69,24 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     console.log(`      profit ${ethers.formatEther(expected)} WETH, gas real ${receipt!.gasUsed}, simulat ${sim.gasUsed}`);
   });
 
+  it("daca alt bot a luat diferenta, protectia opreste tranzactia inainte de imprumut si costa de cateva ori mai putin", async () => {
+    const f = await helpers.loadFixture(fixture), amount = e18(4), now = (await ethers.provider.getBlock("latest"))!.timestamp, MAX = 2n ** 256n - 1n;
+    const hops = [{ dex: 1, tokenIn: f.weth.target, tokenOut: f.usdc.target, data: encodeVersion(ethers, 3) }, { dex: 0, tokenIn: f.usdc.target, tokenOut: f.weth.target, data: encodeFee(ethers, 500) }];
+    const [quotes] = await lensCall("quote", [f.net, [hops], [f.weth.target], [amount]], f.executor.address), q = quotes[0], wethFirst = BigInt(f.weth.target as string) < BigInt(f.usdc.target as string);
+    const uni = await ethers.getContractAt(["function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)"], await f.dex.uniFactory.getPool(f.weth.target, f.usdc.target, 500)), cam = await ethers.getContractAt(["function globalState() view returns (uint160 price)"], await f.dex.algFactory.poolByPair(f.weth.target, f.usdc.target));
+    // primul schimb vinde WETH in Camelot, al doilea cumpara WETH din Uniswap: pretul are voie sa plece cu cel mult 0,01% in directia proasta
+    const limit = (v: bigint, floor: boolean) => (floor ? { min: v - v / 10_000n, max: MAX } : { min: 0n, max: v + v / 10_000n }), [camPrice, uniPrice] = [await cam.globalState(), (await uni.slot0())[0]];
+    const request = (id: string, guards: any[]) => ({ opportunityId: ethers.id(id), asset: f.weth.target, amount, minProfit: 1n, deadline: now + 120, steps: hops.map((h, i) => ({ adapter: [f.camAdapter.target, f.uniAdapter.target][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i] * 9_950n / 10_000n + 1n, data: h.data })), guards });
+    const guards = [{ pool: cam.target, kind: 1, ...limit(camPrice, wethFirst) }, { pool: uni.target, kind: 0, ...limit(uniPrice, !wethFirst) }];
+    await on(f.zyp, f.executor).execute.staticCall(request("trece", guards)); // cu preturile neschimbate trece
+    // alt bot inchide diferenta: vinde WETH in Camelot
+    await f.weth.mint(f.admin.address, e18(12)); await f.weth.approve(f.dex.camRouter.target, e18(12)); await f.dex.camRouter.exactInputSingle([f.weth.target, f.usdc.target, f.admin.address, 2n ** 40n, e18(12), 0n, 0n]);
+    const cost = async (r: any) => { await on(f.zyp, f.executor).execute(r, { gasLimit: 2_000_000 }).catch(() => {}); const [hash] = (await ethers.provider.getBlock("latest"))!.transactions, receipt = await ethers.provider.getTransactionReceipt(hash); expect(receipt!.status).to.equal(0); return receipt!.gasUsed; }; // anulata, dar inclusa in bloc: gasul se plateste
+    await expect(on(f.zyp, f.executor).execute(request("cu", guards))).to.be.revertedWithCustomError(f.zyp, "OpportunityGone");
+    const without = await cost(request("fara", [])), withGuards = await cost(request("cu", guards)); expect(withGuards * 3n).to.be.lessThan(without);
+    console.log(`      oportunitate luata de altcineva: ${withGuards} gas cu protectie, ${without} fara`);
+  });
+
   it("simularea unui traseu pe minus intoarce motivul exact, nu un profit inventat", async () => {
     const f = await helpers.loadFixture(fixture), amount = e18(2), one = ethers.zeroPadValue("0x01", 20), two = ethers.zeroPadValue("0x02", 20);
     const hops = [
@@ -77,7 +95,7 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     ];
     const [quotes] = await lensCall("quote", [f.net, [hops], [f.weth.target], [amount]], f.executor.address), q = quotes[0];
     const now = (await ethers.provider.getBlock("latest"))!.timestamp;
-    const r = { opportunityId: ethers.id("minus"), asset: f.weth.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [one, two][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })) };
+    const r = { opportunityId: ethers.id("minus"), asset: f.weth.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [one, two][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })), guards: [] };
     const [sim] = await lensCall("simulate", [f.net, f.tokens, { maxSlippageBps: 50, maxPriceDeviationBps: 200, minProfit: 1n }, r], f.executor.address);
     expect(sim.ok).to.equal(false);
     const e = f.zyp.interface.parseError(sim.reason)!;
@@ -103,7 +121,7 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     const hops = [{ dex: 0, tokenIn: f.usdc.target, tokenOut: f.weth.target, data: encodeFee(ethers, 500) }, { dex: 1, tokenIn: f.weth.target, tokenOut: f.usdc.target, data: encodeVersion(ethers, 3) }];
     const [quotes] = await lensCall("quote", [f.net, [hops], [f.usdc.target], [amount]], f.executor.address), q = quotes[0];
     const now = (await ethers.provider.getBlock("latest"))!.timestamp;
-    await on(f.zyp, f.executor).execute({ opportunityId: ethers.id("usdc"), asset: f.usdc.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [f.uniAdapter.target, f.camAdapter.target][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })) });
+    await on(f.zyp, f.executor).execute({ opportunityId: ethers.id("usdc"), asset: f.usdc.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [f.uniAdapter.target, f.camAdapter.target][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })), guards: [] });
     expect(await f.usdc.balanceOf(f.treasury.address)).to.equal(q.outs[1] - amount - q.premium);
   });
 });

@@ -9,7 +9,8 @@ import { configVariable, defineConfig } from "hardhat/config";
 // SOLC_PATH: compilator local, pentru masini fara acces la binaries.soliditylang.org. Versiunea este verificata oricum.
 const solcPath = process.env.SOLC_PATH;
 const compiler = (settings: object) => ({ version: "0.8.24", ...(solcPath ? { path: solcPath } : {}), settings });
-const optimized = { optimizer: { enabled: true, runs: 2_000 }, evmVersion: "cancun" };
+// Fara amprenta metadatelor in cod: ea se schimba si cand se schimba un test sau un pachet, iar motorul ar refuza pe server exact contractul publicat.
+const optimized = { optimizer: { enabled: true, runs: 2_000 }, evmVersion: "cancun", metadata: { bytecodeHash: "none" } };
 
 export default defineConfig({
   plugins: [hardhatEthers, hardhatChaiMatchers, hardhatKeystore, hardhatMocha, hardhatNetworkHelpers, hardhatVerify],

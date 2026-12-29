@@ -103,3 +103,24 @@ contract MockCamelotV2Router is MockPools {
         _trade(path[0], path[1], amountIn, amountOutMin, to, deadline);
     }
 }
+
+/// @dev Doar pentru teste: un fond al carui pret se poate citi, cu cele trei interfete folosite de protectia dinaintea imprumutului.
+contract MockPoolPrice {
+    uint256 public value;
+
+    function set(uint256 v) external {
+        value = v;
+    }
+
+    function slot0() external view returns (uint160, int24, uint16, uint16, uint16, uint8, bool) {
+        return (uint160(value), 0, 0, 0, 0, 0, true);
+    }
+
+    function globalState() external view returns (uint160, int24, uint16, uint16, uint16, uint8, uint8, bool) {
+        return (uint160(value), 0, 0, 0, 0, 0, 0, true);
+    }
+
+    function getReserves() external view returns (uint112, uint112, uint16, uint16) {
+        return (uint112(value), 1, 0, 0);
+    }
+}

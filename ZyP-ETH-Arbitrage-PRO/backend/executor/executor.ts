@@ -11,13 +11,15 @@ import type { Oracle } from "../price-engine/oracle.js";
 import type { ExecuteRequest, Lens } from "../profit-engine/lens.js";
 import type { CircuitBreaker } from "../risk-manager/breaker.js";
 import type { FailoverProvider } from "../rpc/client.js";
+import { Multicall } from "../rpc/multicall.js";
+import { stateCalls } from "../scanner/pools.js";
 import { pathText } from "../scanner/routes.js";
 import type { Bus } from "../shared/events.js";
 import { log } from "../shared/logger.js";
 import type { Mode, Opportunity } from "../shared/types.js";
 import { dollars, errorText, fromNumber, human, sleep, toNumber } from "../shared/util.js";
 import { ArbitrageContract, type ContractState } from "./contract.js";
-import { buildRequest } from "./request.js";
+import { buildRequest, poolGuards } from "./request.js";
 
 const logger = log("executor"), abi = new Interface(loadArtifact("ZyPArbitrage").abi);
 const erc20 = new Interface(["function balanceOf(address) view returns (uint256)"]), TRANSFER = id("Transfer(address,address,uint256)");
@@ -48,7 +50,10 @@ export class Executor {
   /** Tranzactiile urmarite chiar acum; restul celor fara rezultat sunt treaba functiei recover(). */
   private readonly inFlight = new Set<string>();
 
+  private readonly multicall: Multicall;
+
   constructor(private readonly d: ExecutorDeps) {
+    this.multicall = new Multicall(d.provider, d.net.multicall3);
     this.wallet = d.env.EXECUTOR_PRIVATE_KEY ? new Wallet(d.env.EXECUTOR_PRIVATE_KEY) : null;
     if (d.env.CONTRACT_ADDRESS) this.contract = new ArbitrageContract(d.env.CONTRACT_ADDRESS, d.provider, d.net);
   }
@@ -103,7 +108,7 @@ export class Executor {
     this.step(o, "Starea contractului", true, `pornit, volum rămas azi ${human(toNumber(limit.remainingToday, asset.decimals), 4, 0)} ${asset.symbol}`);
 
     // Toate citirile deodata: fiecare drum in plus pana la retea este timp in care alt bot poate lua diferenta.
-    const [[q], time, price, balance, today, recipient] = await Promise.all([d.lens.quote([{ route: o.route, amount: o.amount }]), this.networkTime(), d.gas.gasPrice(0), d.provider.getBalance(this.wallet.address), d.db.today(mode), this.contract.recipient()]), eth = d.oracle.eth, usd = d.oracle.usd(asset.address);
+    const [[q], time, price, balance, today, recipient, pools] = await Promise.all([d.lens.quote([{ route: o.route, amount: o.amount }]), this.networkTime(), d.gas.gasPrice(0), d.provider.getBalance(this.wallet.address), d.db.today(mode), this.contract.recipient(), this.multicall.read(o.route.legs.map((l) => stateCalls(l.pool)[0]))]), eth = d.oracle.eth, usd = d.oracle.usd(asset.address);
     const treasury = d.env.TREASURY_ADDRESS ?? recipient; if (!recipient || treasury?.toLowerCase() !== recipient.toLowerCase()) { d.breaker.trip(`contractul trimite profitul la ${recipient ?? "nicio adresă"}, nu la trezoreria configurată`); return stop("Destinația profitului", "contractul nu mai trimite profitul la trezoreria configurată", "REJECTED"); }
     if (!q.ok) return stop("Prețurile de acum", q.reason ?? "cotația a eșuat");
     if (eth === null || usd === null) return stop("Prețurile de acum", "lipsește prețul Chainlink");
@@ -116,7 +121,7 @@ export class Executor {
     this.step(o, "Prețuri și lichiditate", true, `cotație nouă: ${text(profit)} după comisionul Aave; împrumutul este disponibil`);
 
     // Exact cererea care va fi semnata, rulata prin contractul publicat, din portofelul botului
-    const request: ExecuteRequest = buildRequest({ id: o.id, route: o.route, amount: o.amount, outs: q.outs, minProfit: floor, deadline: time + s.txDeadlineSeconds, slippageBps: s.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
+    const request: ExecuteRequest = buildRequest({ id: o.id, route: o.route, amount: o.amount, outs: q.outs, minProfit: floor, deadline: time + s.txDeadlineSeconds, slippageBps: s.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot }, guards: poolGuards(o.route, pools.results, number(profit - floor) / number(o.amount)) });
     const data = abi.encodeFunctionData("execute", [request]); let units: bigint;
     try { units = BigInt(await d.provider.send("eth_estimateGas", [{ from: this.wallet.address, to: c.address, data }, "latest"])); } catch (e) { const raw = revertData(e); return stop("Simularea tranzacției", raw ? d.lens.explain(raw) : errorText(e)); }
     this.step(o, "Simularea tranzacției", true, "reușită prin contractul publicat");
@@ -209,7 +214,7 @@ export class Executor {
     if (r.status !== 1) {
       row.status = "REVERTED"; row.netProfitUsd = -row.gasUsd; row.error = "tranzacția s-a anulat în rețea";
       await d.db.saveTransaction(row);
-      if (o) { this.step(o, "Confirmare", false, `anulată în blocul ${r.blockNumber}; s-au pierdut doar gasul și oferta (${dollars(row.gasUsd)})`); await this.finish(o, "FAILED"); }
+      if (o) { this.step(o, "Confirmare", false, `anulată în blocul ${r.blockNumber}; s-au pierdut doar gasul consumat și partea lui din ofertă (${dollars(row.gasUsd)})`); await this.finish(o, "FAILED"); }
       d.bus.notify("TRADE_FAILED", "warning", `Tranzacție anulată: ${row.path}`, { hash: row.hash, gas: dollars(row.gasUsd), link: `${d.explorer}/tx/${row.hash}` });
       d.breaker.failure("tranzacție anulată în rețea"); return;
     }

@@ -19,6 +19,8 @@ let chain: Chain, world: World, rpc: JsonRpcProvider, db: Database, cache: Cache
 
 const erc20 = (a: string, by: any = rpc) => token(a, by), T = () => world.network.tokens, trade = (tokenIn: string, tokenOut: string, amount: bigint) => sell(chain, trader, tokenIn, tokenOut, amount);
 const newEngine = async () => { const env = loadEnv({ EXECUTION_MODE: "TEST", TEST_RPC_URL: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150" }); return new Engine(env, loadNetwork("local", chain.file.replace(".json", ".network.json")), db, cache); };
+/** Asteapta pana cand motorul nu mai are nimic de trimis: o diferenta mare se inchide uneori din doua tranzactii. */
+const quiet = async () => { for (let last = -1, n = (await transactions()).length; n !== last; n = (await transactions()).length) { last = n; await sleep(1_200); } };
 const transactions = () => db.transactions(50), get = async (url: string) => (await api.inject({ url })).json();
 
 describe("Motorul cap-coada", { timeout: 240_000 }, () => {
@@ -79,19 +81,19 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
   });
 
   it("oprirea de urgenta blocheaza executia, dar scanarea continua", async () => {
-    const auth = { authorization: `Bearer ${ADMIN}` }, count = (await transactions()).length; await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); const scans = engine.scans;
+    await quiet(); const auth = { authorization: `Bearer ${ADMIN}` }, count = (await transactions()).length; await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); const scans = engine.scans;
     await trade(T().USDC.address, T().WETH.address, parseUnits("7000", 6)); await until("oportunitate respinsa", async () => (await db.opportunities(5)).find((o) => o.status === "REJECTED" && o.risk.checks.some((x: any) => x.id === "emergency" && !x.ok))); assert.equal((await transactions()).length, count); assert.ok(engine.scans > scans);
     assert.equal((await db.getSetting<any>("breaker")).emergencyStop, true); await api.inject({ method: "POST", url: "/api/resume", headers: auth }); await until("executia reia", async () => (await transactions()).filter((t) => t.status === "SUCCESS").length > count); // diferenta era inca acolo
   });
 
   it("contract oprit de gardian: nu se trimite nimic", async () => {
-    const guardian = await rpc.getSigner(2), admin = await rpc.getSigner(0), z = (by: any) => new Contract(world.contract, ["function pause()", "function unpause()"], by) as any, count = (await transactions()).length; await (await z(guardian).pause()).wait();
-    await trade(T().WETH.address, T().USDC.address, parseEther("3")); await until("respinsa de starea contractului", async () => (await db.opportunities(10)).find((o) => o.timeline.some((s: any) => /contract oprit|EnforcedPause/.test(s.detail)))); assert.equal((await transactions()).length, count); await (await z(admin).unpause()).wait();
+    const guardian = await rpc.getSigner(2), admin = await rpc.getSigner(0), z = (by: any) => new Contract(world.contract, ["function pause()", "function unpause()"], by) as any; await quiet(); const count = (await transactions()).length; await (await z(guardian).pause()).wait();
+    try { await trade(T().WETH.address, T().USDC.address, parseEther("3")); await until("respinsa de starea contractului", async () => (await db.opportunities(10)).find((o) => o.timeline.some((s: any) => /contract oprit|EnforcedPause/.test(s.detail)))); assert.equal((await transactions()).length, count); } finally { await (await z(admin).unpause()).wait(); }
     await until("dupa repornire executa", async () => (await transactions()).filter((t) => t.status === "SUCCESS").length > count);
   });
 
   it("alt bot ia ocazia inaintea noastra: tranzactia se anuleaza si se pierde doar gasul", async () => {
-    const auth = { authorization: `Bearer ${ADMIN}` }, t0 = (await transactions()).length, treasury = await erc20(T().WETH.address).balanceOf(world.treasury), usdc = await erc20(T().USDC.address).balanceOf(world.treasury);
+    const auth = { authorization: `Bearer ${ADMIN}` }; await quiet(); const t0 = (await transactions()).length, treasury = await erc20(T().WETH.address).balanceOf(world.treasury), usdc = await erc20(T().USDC.address).balanceOf(world.treasury);
     await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); await trade(T().WETH.address, T().USDC.address, parseEther("2.5"));
     const router = world.network.camelot.v3.router, amount = parseUnits("3900", 6); await (await erc20(T().USDC.address, trader).mint(trader.address, amount)).wait(); await (await erc20(T().USDC.address, trader).approve(router, amount)).wait();
     await rpc.send("evm_setAutomine", [false]); await api.inject({ method: "POST", url: "/api/resume", headers: auth });
@@ -100,12 +102,12 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
       await (new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any).exactInputSingle([T().USDC.address, T().WETH.address, trader.address, 2n ** 40n, amount, 0n, 0n], { maxPriorityFeePerGas: 5_000_000_000n, maxFeePerGas: 20_000_000_000n, gasLimit: 1_000_000 });
       await rpc.send("evm_mine", []);
     } finally { await rpc.send("evm_setAutomine", [true]); }
-    const tx = await until("tranzactia anulata", async () => (await transactions()).find((t) => t.status === "REVERTED")); assert.ok(tx.net_profit_usd < 0 && Math.abs(tx.net_profit_usd + tx.gas_usd) < 1e-12); assert.ok(tx.gas_usd < engine.settings.maxPriorityFeeUsd + 0.1, `gas ${tx.gas_usd}`); console.log(`      incercarea pierduta a costat ${tx.gas_usd.toFixed(2)} $ (${tx.gas_used} gas), din care cea mai mare parte este oferta`);
+    const tx = await until("tranzactia anulata", async () => (await transactions()).find((t) => t.status === "REVERTED")); assert.ok(tx.net_profit_usd < 0 && Math.abs(tx.net_profit_usd + tx.gas_usd) < 1e-12); assert.ok(tx.gas_usd < engine.settings.maxPriorityFeeUsd + 0.1, `gas ${tx.gas_usd}`); console.log(`      incercarea pierduta a costat ${tx.gas_usd.toFixed(2)} $ (${tx.gas_used} gas), oprita inainte de imprumut`); assert.ok(BigInt(tx.gas_used) < 150_000n, `${tx.gas_used} gas`);
     assert.equal(await erc20(T().WETH.address).balanceOf(world.treasury), treasury); assert.equal(await erc20(T().USDC.address).balanceOf(world.treasury), usdc); assert.equal(engine.breaker.failedInARow, 1); assert.ok((await db.events(20)).some((e) => e.type === "TRADE_FAILED" && e.data.hash === tx.hash));
   });
 
   it("licitatia pentru ordine: oferta noastra trece inaintea unui bot care a trimis primul, dar a oferit mai putin", async () => {
-    const auth = { authorization: `Bearer ${ADMIN}` }, wins = async () => (await transactions()).filter((t) => t.status === "SUCCESS").length, before = await wins(), sent = (await transactions()).length;
+    const auth = { authorization: `Bearer ${ADMIN}` }, wins = async () => (await transactions()).filter((t) => t.status === "SUCCESS").length; await quiet(); const before = await wins(), sent = (await transactions()).length;
     await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); await trade(T().WETH.address, T().USDC.address, parseEther("2.5"));
     const router = world.network.camelot.v3.router, amount = parseUnits("3900", 6); await (await erc20(T().USDC.address, trader).mint(trader.address, amount)).wait(); await (await erc20(T().USDC.address, trader).approve(router, amount)).wait();
     await rpc.send("evm_setAutomine", [false]); let rival: any;

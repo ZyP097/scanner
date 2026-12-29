@@ -7,6 +7,8 @@ export interface RiskContext {
   deviationsBps: number[]; sequencerUp: boolean | null; emergencyStop: boolean; breakerOpen: boolean;
   today: { gasUsd: number; exposureUsd: number }; failedInARow: number; pending: number; states: Map<string, PoolState>;
 }
+/** O incercare pierduta se opreste inainte de imprumut: in testele cu fondurile originale a consumat 7% din gasul unei tranzactii reusite. Socotim 20%. */
+const LOST_SHARE = 0.2;
 const usd = dollars, bps = (v: number) => percent(v), ms = (v: number) => `${human(v, 0)} ms`;
 const signed = (v: bigint, decimals: number) => (v < 0n ? -toNumber(-v, decimals) : toNumber(v, decimals));
 
@@ -15,7 +17,7 @@ export function assess(c: RiskContext): RiskAssessment {
   const s = c.settings, { costs, route } = c, liquidity = Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), deviation = Math.max(0, ...c.deviationsBps.map(Math.abs)), gwei = Number(costs.gasPriceWei) / 1e9;
   const symbols = [...new Set(route.legs.flatMap((l) => [l.tokenIn.symbol, l.tokenOut.symbol]))], dexes = [...new Set(route.legs.map((l) => l.pool.dex))];
   const asset = (v: bigint) => `${human(signed(v, route.asset.decimals), 6, 0)} ${route.asset.symbol}`;
-  const p = c.ai.executionProbability, spent = costs.gasCostUsd + costs.priorityFeeUsd, expected = p === null ? null : p * costs.netProfitUsd - (1 - p) * spent;
+  const p = c.ai.executionProbability, spent = costs.gasCostUsd + costs.priorityFeeUsd, expected = p === null ? null : p * costs.netProfitUsd - (1 - p) * spent * LOST_SHARE;
 
   // Scor 0-100, suma unor puncte pe care oricine le poate reface
   const factors = [

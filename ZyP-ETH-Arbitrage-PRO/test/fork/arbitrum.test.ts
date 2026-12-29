@@ -54,7 +54,7 @@ describe("Arbitrum One, fork cu starea reala", function () {
     const now = (await ethers.provider.getBlock("latest"))!.timestamp;
     const request = (adapters: string[]) => ({
       opportunityId: ethers.id("fork " + hops.map((h) => h.data).join()), asset, amount, minProfit, deadline: now + 120,
-      steps: hops.map((h, i) => ({ adapter: adapters[h.dex], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: (q.outs[i] * 9_950n + 9_999n) / 10_000n, data: h.data })),
+      steps: hops.map((h, i) => ({ adapter: adapters[h.dex], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: (q.outs[i] * 9_950n + 9_999n) / 10_000n, data: h.data })), guards: [],
     });
     const sim = await lensCall("simulate", [lensNet, lensTokens, { maxSlippageBps: 50, maxPriceDeviationBps: 200, minProfit }, request([one, two])], executor.address);
     if (!sim.ok) return { ok: false as const, net: nets[best], amount, error: c.arbitrage.interface.parseError(sim.reason) };
@@ -151,7 +151,7 @@ describe("Arbitrum One, fork cu starea reala", function () {
 
   it("oprirea de urgenta functioneaza si pe contractul publicat pe fork", async () => {
     await (c.arbitrage.connect(guardian) as any).pause();
-    const r = { opportunityId: ethers.id("x"), asset: T.WETH, amount: 1n, minProfit: 1n, deadline: 2n ** 40n, steps: [] };
+    const r = { opportunityId: ethers.id("x"), asset: T.WETH, amount: 1n, minProfit: 1n, deadline: 2n ** 40n, steps: [], guards: [] };
     await expect((c.arbitrage.connect(executor) as any).execute(r)).to.be.revertedWithCustomError(c.arbitrage, "EnforcedPause");
   });
 });

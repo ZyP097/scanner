@@ -10,7 +10,7 @@ import { Analyzer, type GapEvent } from "../ai-analyzer/analyzer.js";
 import { evaluate, LogisticModel, wilson } from "../ai-analyzer/model.js";
 import { loadEnv } from "../config/env.js";
 import { defaultSettings, looserThan, settingsSchema } from "../config/settings.js";
-import { opportunityId } from "../executor/request.js";
+import { opportunityId, poolGuards } from "../executor/request.js";
 import { liveChecklist } from "../executor/live-gate.js";
 import { loadNetwork } from "../config/network.js";
 import { auctionBid } from "../mev-protection/auction.js";
@@ -137,6 +137,19 @@ describe("Licitatia pentru ordine", () => {
   });
 });
 
+describe("Protectia dinaintea imprumutului", () => {
+  const leg = (dex: Pool["dex"], sellsToken0: boolean) => ({ pool: pool("0x" + "ab".repeat(20), dex, WETH, USDC), tokenIn: sellsToken0 ? WETH : USDC, tokenOut: sellsToken0 ? USDC : WETH }), hex = (v: bigint) => "0x" + v.toString(16).padStart(64, "0"), ANY = 2n ** 256n - 1n;
+  const guard = (dex: Pool["dex"], sellsToken0: boolean, room = 0.002) => poolGuards({ id: "g", asset: WETH, strategy: "DIRECT", legs: [leg(dex, sellsToken0)] }, [hex(10n ** 18n)], room)[0];
+  it("limita este pusa numai in directia care ne strica pretul", () => {
+    for (const dex of ["UNISWAP_V3", "CAMELOT_V3", "CAMELOT_V4"] as const) { const sell = guard(dex, true), buy = guard(dex, false); assert.equal(sell.kind, dex === "UNISWAP_V3" ? 0 : 1); assert.equal(sell.min, 999n * 10n ** 15n); assert.equal(sell.max, ANY); assert.equal(buy.min, 0n); assert.equal(buy.max, 1001n * 10n ** 15n); }
+    const sell = guard("CAMELOT_V2", true), buy = guard("CAMELOT_V2", false); assert.equal(sell.kind, 2); assert.equal(sell.min, 0n); assert.equal(sell.max, 1001n * 10n ** 15n); assert.equal(buy.min, 999n * 10n ** 15n); assert.equal(buy.max, ANY);
+  });
+  it("loc pentru o miscare mai mica decat castigul, impartit la schimburi; un fond care nu a raspuns nu este pazit", () => {
+    const [a, b] = poolGuards({ id: "g", asset: WETH, strategy: "DIRECT", legs: [leg("UNISWAP_V3", true), leg("CAMELOT_V3", false)] }, [hex(10n ** 18n), hex(10n ** 18n)], 0.004); assert.equal(a.min, 999n * 10n ** 15n); assert.equal(b.max, 1001n * 10n ** 15n);
+    assert.ok(guard("UNISWAP_V3", true, 0).min < 10n ** 18n); assert.deepEqual(poolGuards({ id: "g", asset: WETH, strategy: "DIRECT", legs: [leg("UNISWAP_V3", true)] }, [null], 0.01), []);
+  });
+});
+
 describe("Risk Manager", () => {
   const costs = (o: Partial<CostBreakdown> = {}): CostBreakdown => ({ loanAmount: 1n, finalAmount: 2n, flashLoanFee: 0n, flashLoanFeeBps: 5, dexFeesUsd: 1, priceImpactBps: 10, slippageReserveUsd: 1, gasUnits: 1n, gasPriceWei: 20_000_000n, gasCostEth: 0, gasCostUsd: 0.02, priorityFeeWei: 0n, priorityFeeUsd: 0.2, infrastructureUsd: 0, mevExposureUsd: 0, grossProfitUsd: 5, netProfitUsd: 3, netProfitAsset: 1n, priceSource: "", ...o });
   const ai = (o: Partial<AiAnalysis> = {}): AiAnalysis => ({ classification: "", executionProbability: 0.9, probabilityInterval: null, method: "", samples: 100, recommendation: "", anomalies: [], volatilityBpsPerMin: 2, survivalMs: { median: 1, samples: 1 }, ...o });
@@ -144,7 +157,7 @@ describe("Risk Manager", () => {
   const base = (): RiskContext => ({ mode: "LIVE", settings: defaultSettings(), route, costs: costs(), contractMinProfit: 1n, ai: ai(), loanUsd: 1_000, ageMs: 100, simulation: { ok: true, reason: null }, deviationsBps: [5, -20], sequencerUp: true, emergencyStop: false, breakerOpen: false, today: { gasUsd: 0, exposureUsd: 0 }, failedInARow: 0, pending: 0, states: new Map() });
   it("aproba o oportunitate buna", () => { const r = assess(base()); assert.deepEqual(r.reasons, []); assert.equal(r.approved, true); assert.equal(Math.round(r.factors.reduce((a, f) => a + f.points, 0)), r.score); });
   const cases: [string, string, Partial<RiskContext>][] = [
-    ["profit sub prag", "profit", { costs: costs({ netProfitUsd: 0.1 }) }], ["castig sub minimul din contract", "contractMinimum", { contractMinProfit: 2n }], ["incercarile pierdute costa mai mult decat castiga", "expected", { costs: costs({ netProfitUsd: 0.6, priorityFeeUsd: 2 }), ai: ai({ executionProbability: 0.6 }) }],
+    ["profit sub prag", "profit", { costs: costs({ netProfitUsd: 0.1 }) }], ["castig sub minimul din contract", "contractMinimum", { contractMinProfit: 2n }], ["incercarile pierdute costa mai mult decat castiga", "expected", { settings: settingsSchema.parse({ minExecutionProbability: 0.1, maxPriorityFeeUsd: 10 }), costs: costs({ netProfitUsd: 0.6, priorityFeeUsd: 4 }), ai: ai({ executionProbability: 0.3 }) }],
     ["oferta trece de bugetul zilnic", "gasBudget", { costs: costs({ priorityFeeUsd: 5 }) }], ["imprumut prea mare", "loan", { loanUsd: 30_000 }], ["impact prea mare", "impact", { costs: costs({ priceImpactBps: 150 }) }], ["gas prea scump", "gasPrice", { costs: costs({ gasPriceWei: 2_000_000_000n }) }],
     ["buget de gas epuizat", "gasBudget", { today: { gasUsd: 4.99, exposureUsd: 0 } }], ["expunere zilnica depasita", "exposure", { today: { gasUsd: 0, exposureUsd: 249_500 } }], ["prea multe esecuri", "failures", { failedInARow: 3 }], ["tranzactie in asteptare", "pending", { pending: 1 }],
     ["pret departe de Chainlink", "oracle", { deviationsBps: [0, 350] }], ["sequencer oprit", "sequencer", { sequencerUp: false }], ["sequencer necunoscut", "sequencer", { sequencerUp: null }], ["simulare esuata", "simulation", { simulation: { ok: false, reason: "InsufficientProfit" } }], ["oportunitate veche", "age", { ageMs: 5_000 }],
