@@ -59,7 +59,9 @@ describe("Arbitrum One, fork cu starea reala", function () {
     const sim = await lensCall("simulate", [lensNet, lensTokens, { maxSlippageBps: 50, maxPriceDeviationBps: 200, minProfit }, request([one, two])], executor.address);
     if (!sim.ok) return { ok: false as const, net: nets[best], amount, error: c.arbitrage.interface.parseError(sim.reason) };
     const poolBefore = await erc20(T.WETH).balanceOf(aToken);
-    const tx = await (c.arbitrage.connect(executor) as any).execute(request([c.uniswapAdapter.target as string, c.camelotAdapter.target as string])), receipt = await tx.wait();
+    // Aceeasi rezerva de 25% ca a motorului: intre estimare si executie trece un bloc, iar fondul Camelot isi scrie atunci istoricul, cu gas in plus.
+    const execute = (c.arbitrage.connect(executor) as any).execute, r = request([c.uniswapAdapter.target as string, c.camelotAdapter.target as string]);
+    const tx = await execute(r, { gasLimit: ((await execute.estimateGas(r)) * 125n) / 100n }), receipt = await tx.wait();
     const profit = await erc20(asset).balanceOf(treasury.address);
     expect(profit).to.equal(sim.profit); expect(profit).to.equal(nets[best]);
     expect(await erc20(T.WETH).balanceOf(aToken)).to.equal(poolBefore + q.premium); // Aave si-a primit banii inapoi, cu comision
