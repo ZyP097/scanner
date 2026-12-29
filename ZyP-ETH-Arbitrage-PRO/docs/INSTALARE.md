@@ -58,7 +58,7 @@ Setările, istoricul și datele analizatorului rămân. Migrările bazei de date
 ```bash
 npm ci
 npm run build                 # contractele
-npm test                      # 81 de teste
+npm test                      # 84 de teste
 npx hardhat run scripts/local-world.ts     # o rețea locală completă, fără bani
 ```
 

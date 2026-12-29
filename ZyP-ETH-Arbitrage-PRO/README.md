@@ -16,7 +16,7 @@ Platformă de arbitraj pe Arbitrum One, cu împrumut flash de la Aave V3 și sch
 | Audit extern | **Nu s-a făcut** |
 | Publicare pe Arbitrum și modul LIVE | **Nu s-au făcut.** LIVE este oprit și refuză să pornească fără audit |
 
-**Despre profit.** Proiectul nu promite profit. În simulările de până acum pe Arbitrum, diferențele de preț nu au acoperit comisionul Aave și gasul, iar cele care ar fi ajuns pe plus au fost luate imediat de boți mai rapizi. Cifrele la zi sunt în dashboard, la **Profit**.
+**Despre profit.** Proiectul nu promite profit. În simulările de până acum pe Arbitrum, diferențele de preț nu au acoperit comisionul Aave și gasul, iar cele care ar fi ajuns pe plus au fost luate imediat de boți mai rapizi. Cifrele la zi sunt în dashboard, la **Profit**, iar [ce câștigă ceilalți boți](docs/PIATA.md) este măsurat pe 11 zile întregi: pe fondurile acestui bot, chiar și cel mai rapid ar fi rămas cu circa 6 $ într-o zi obișnuită.
 
 **Ce nu s-a putut încerca**, fiindcă cere conturi sau bani:
 
@@ -44,6 +44,7 @@ Dashboardul este la `http://127.0.0.1:8080`. Motorul pornește în simulare: cit
 | [Instalare](docs/INSTALARE.md) | Server, acces de pe iPad, alerte Telegram, actualizare |
 | [Configurare Arbitrum](docs/CONFIGURARE-ARBITRUM.md) | Adrese, roluri, publicare, limite |
 | [Activarea LIVE](docs/LANSARE.md) | Ordinea, verificările, oprirea |
+| [Piața](docs/PIATA.md) | Cât câștigă de fapt alți boți, unde și cât de repede |
 | [Raport de securitate](docs/SECURITATE.md) | Ce protejează sistemul, ce s-a testat, ce riscuri rămân |
 | [Testele](docs/TESTE.md) | Ce se verifică și unde, cerință cu cerință |
 | [Arhitectură](docs/ARHITECTURA.md) | Module și drumul unei oportunități |

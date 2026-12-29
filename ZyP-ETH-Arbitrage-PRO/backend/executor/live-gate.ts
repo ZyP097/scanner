@@ -49,7 +49,7 @@ export function liveChecklist(g: GateInput): GateItem[] {
   add("unpaused", "Contractul este pornit de administrator", c?.paused === false, c?.paused === false ? "pornit" : "oprit sau necunoscut");
   const fresh = !!g.lastSimulation?.ok && Date.now() - g.lastSimulation.at < 300_000;
   add("simulation", "Simulare finală reușită prin contractul publicat", fresh, g.lastSimulation ? `${g.lastSimulation.detail}, acum ${Math.round((Date.now() - g.lastSimulation.at) / 1000)} s` : "nu s-a făcut");
-  add("analyzer", "Analizatorul are destule observații de pe piață", g.observations >= MIN_FOR_RATE, `${g.observations} diferențe de preț observate; sub ${MIN_FOR_RATE} nu se poate estima șansa de execuție, deci LIVE nu ar executa nimic`);
+  add("analyzer", "Analizatorul are destule observații de pe piață", g.observations >= MIN_FOR_RATE, `${g.observations} diferențe de preț peste costul gasului, observate; sub ${MIN_FOR_RATE} nu se poate estima șansa de execuție, deci LIVE nu ar executa nimic`);
   add("services", "Baza de date și Redis funcționează", g.databaseOk && g.cacheOk, `PostgreSQL ${g.databaseOk ? "da" : "nu"}, Redis ${g.cacheOk ? "da" : "nu"}`);
   add("breaker", "Nicio oprire activă", !g.blocked, g.blocked ?? "normal");
   return items;

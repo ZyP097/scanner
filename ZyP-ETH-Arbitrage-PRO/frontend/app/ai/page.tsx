@@ -17,7 +17,7 @@ export default function AI() {
       <Panel>
         <h2><State value={ai.status} /></h2>
         <dl className="mt-3 grid grid-cols-2 gap-5 sm:grid-cols-4"><Fact label="Diferențe observate">{num(ai.observations)}</Fact><Fact label="Deschise acum">{num(ai.openGaps)}</Fact><Fact label="Timpul de execuție luat în calcul">{span(ai.horizonMs)}</Fact><Fact label="Oportunități analizate" hint="cele mai recente">{num(ai.latest.length)}</Fact></dl>
-        {!ai.weights && <div className="mt-4"><p className="text-[14px] text-soft">{ai.observations < ai.neededForModel ? `Modelul se antrenează de la ${count(ai.neededForModel, "observație", "observații")}. Se numără numai diferențele care ar lăsa ceva după comisionul Aave.` : "Modelul nu bate încă media simplă, deci se folosesc frecvențele observate."}</p><div className="mt-2 h-2 rounded-full bg-raised" role="img" aria-label={`${ai.observations} din ${ai.neededForModel} observații`}><div className="h-2 rounded-full bg-[#00c2a8]" style={{ width: `${Math.max(need * 100, ai.observations ? 1 : 0)}%` }} /></div></div>}
+        {!ai.weights && <div className="mt-4"><p className="text-[14px] text-soft">{ai.observations < ai.neededForModel ? `Modelul se antrenează de la ${count(ai.neededForModel, "observație", "observații")}. Se numără numai diferențele care acoperă comisionul Aave și gasul; pe cele mai mici nu le vrea nimeni, deci nu spun nimic despre concurență.` : "Modelul nu bate încă media simplă, deci se folosesc frecvențele observate."}</p><div className="mt-2 h-2 rounded-full bg-raised" role="img" aria-label={`${ai.observations} din ${ai.neededForModel} observații`}><div className="h-2 rounded-full bg-[#00c2a8]" style={{ width: `${Math.max(need * 100, ai.observations ? 1 : 0)}%` }} /></div></div>}
       </Panel>
 
       {o && <Panel>
@@ -47,7 +47,7 @@ export default function AI() {
         {ai.byDex.length ? <ul className="mt-3">{ai.byDex.map((d) => (
           <li key={d.dexes} className="border-t border-line py-3"><div className="flex flex-wrap items-baseline justify-between gap-x-4"><span className="font-medium">{names(d.dexes)}</span><span className="num">{share(d.survivalRate)}</span></div>
             <div className="relative mt-2 h-4" role="img" aria-label={`${share(d.survivalRate)}, între ${share(d.interval[0])} și ${share(d.interval[1])}`}><div className="absolute inset-0 my-auto h-px bg-line" /><div className="absolute inset-y-0 my-auto h-1 rounded-full bg-[#00c2a8]/50" style={{ left: `${d.interval[0] * 100}%`, width: `${(d.interval[1] - d.interval[0]) * 100}%` }} /><div className="absolute inset-y-0 my-auto size-3 -translate-x-1/2 rounded-full bg-[#00c2a8] ring-2 ring-panel" style={{ left: `${d.survivalRate * 100}%` }} /></div>
-            <p className="mt-1 text-[13px] text-dim">{count(d.samples, "observație", "observații")}, durata mediană {span(d.medianLifetimeMs)}, diferență mediană {pct(d.medianMarginBps)}</p></li>))}</ul> : <div className="mt-3"><Empty title="Nicio diferență încheiată încă">Fiecare diferență de preț care apare și dispare devine o observație.</Empty></div>}
+            <p className="mt-1 text-[13px] text-dim">{count(d.samples, "observație", "observații")}, durata mediană {span(d.medianLifetimeMs)}, diferență mediană {pct(d.medianMarginBps)}</p></li>))}</ul> : <div className="mt-3"><Empty title="Nicio diferență încheiată încă">O diferență care acoperă comisionul Aave și gasul devine o observație când dispare. Apar rar și țin puțin.</Empty></div>}
       </Panel>
 
       <Panel>

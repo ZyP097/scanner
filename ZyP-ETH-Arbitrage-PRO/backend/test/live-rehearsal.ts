@@ -55,7 +55,7 @@ export function liveRehearsal(stage: () => Stage) {
   it("fara destule observatii ale pietei LIVE nu porneste: sansa de executie nu se poate estima", async () => {
     assert.deepEqual(refused(await activate()), ["analyzer"]); // restul listei este gata
     // 25 de diferente observate, ca si cum simularea ar fi mers o vreme; 20 dintre ele au tinut mai mult de 500 ms
-    await s.db.pool.query("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived) SELECT 'proba-' || i, now() - make_interval(mins => i), 'proba', 'CAMELOT_V3+UNISWAP_V3', 8, ARRAY[2, 5, 2, 0, 1, 0, 3, 3], 500, CASE WHEN i % 5 = 0 THEN 200 ELSE 900 END, i % 5 <> 0 FROM generate_series(1, 25) i");
+    await s.db.pool.query("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, worth_usd, lifetime_ms, survived) SELECT 'proba-' || i, now() - make_interval(mins => i), 'proba', 'CAMELOT_V3+UNISWAP_V3', 8, ARRAY[2, 5, 2, 0, 1, 0, 3, 3], 500, 0.5, CASE WHEN i % 5 = 0 THEN 200 ELSE 900 END, i % 5 <> 0 FROM generate_series(1, 25) i");
     engine.analyzer.load(await s.db.loadGaps()); assert.ok(engine.analyzer.observations >= 25);
   });
 
@@ -83,7 +83,9 @@ export function liveRehearsal(stage: () => Stage) {
 
   it("dupa oprire LIVE nu revine singur; dupa o noua activare ia diferenta ramasa", async () => {
     assert.deepEqual(refused(await activate()), ["breaker"]); assert.equal(engine.mode, "SIMULATION"); const count = (await wins()).length; await post("/api/resume"); assert.equal(engine.mode, "SIMULATION"); await sleep(4_000); assert.equal((await wins()).length, count);
-    const r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok))); await remaining("diferenta ramasa", async () => (await wins()).length > count);
+    const r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok)));
+    await s.chain.rpc.send("evm_mine", []); // pe Arbitrum vine alt bloc la 250 ms; copia sta pe loc, iar motorul nu incearca de doua ori aceeasi oportunitate din acelasi bloc
+    await remaining("diferenta ramasa", async () => (await wins()).length > count);
   });
 
   it("siguranta automata inchide si ea modul LIVE", async () => {

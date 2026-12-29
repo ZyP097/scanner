@@ -73,11 +73,12 @@ export class Database {
   /** test = vazuta pe o retea de proba; cele doua feluri de date nu se amesteca niciodata. */
   async saveGap(g: GapEvent, test = false) {
     if (g.survived === null || g.lifetimeMs === null) return;
-    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived, test) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived, test]);
+    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived, test, worth_usd) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived, test, g.worthUsd]);
   }
+  /** Randurile fara worth_usd sunt dinainte de regula cu gasul: numara si diferente pe care nu le voia nimeni, deci nu se mai folosesc. */
   async loadGaps(test = false, limit = 5_000): Promise<GapEvent[]> {
-    const r = await this.q("SELECT * FROM market_gaps WHERE test=$1 ORDER BY started_at DESC LIMIT $2", [test, limit]);
-    return r.reverse().map((g) => ({ id: g.id, startedAt: +g.started_at, routeId: g.route_id, dexes: g.dexes, features: g.features, marginBps: g.margin_bps, horizonMs: g.horizon_ms, lifetimeMs: g.lifetime_ms, survived: g.survived }));
+    const r = await this.q("SELECT * FROM market_gaps WHERE test=$1 AND worth_usd IS NOT NULL ORDER BY started_at DESC LIMIT $2", [test, limit]);
+    return r.reverse().map((g) => ({ id: g.id, startedAt: +g.started_at, routeId: g.route_id, dexes: g.dexes, features: g.features, marginBps: g.margin_bps, horizonMs: g.horizon_ms, lifetimeMs: g.lifetime_ms, survived: g.survived, worthUsd: g.worth_usd }));
   }
 
   async saveTransaction(t: TransactionRow) {
