@@ -27,7 +27,7 @@ Măsurat pe 29 decembrie 2026, din datele publice ale rețelei. Sunt câștiguri
 
 „Peste pragul nostru” înseamnă diferențe pe care motorul le-ar fi acceptat: cel puțin 0,50 $ după comisionul Aave, gas și oferta plătită de câștigător.
 
-Jumătate dintre arbitraje au un câștig brut sub 0,02 $. Tranzacțiile eșuate ale boților ar mai scădea circa 190 $ pe zi din total; această cifră vine dintr-un eșantion mic.
+Jumătate dintre arbitraje au un câștig brut sub 2 cenți. Tranzacțiile eșuate ale boților ar mai scădea circa 190 $ pe zi din total; această cifră vine dintr-un eșantion mic.
 
 ### Cât oferă câștigătorii
 
@@ -45,7 +45,7 @@ Oferta nu ajunge singură. Multe diferențe au fost luate de tranzacții așezat
 
 ## Împrumutul fără comision
 
-Uniswap V4 și Morpho împrumută fără comision; Aave cere 0,05%. În 77 de minute alese din cele mai agitate ore ale săptămânii, fără comision ar fi fost 173 de diferențe peste gas, în valoare de 15 $, față de 73, în valoare de 7 $, cu Aave. Cele care au ținut cel puțin o secundă valorau 0,89 $, respectiv 0,25 $. În 101 minute obișnuite: 0,52 $ și 0,13 $.
+Uniswap V4 și Morpho împrumută fără comision; Aave cere 0,05%. În 77 de minute alese din cele mai agitate ore ale săptămânii, fără comision ar fi fost 173 de diferențe peste gas, adică 15 $ în total; cu Aave ar fi fost 73, adică 7 $ în total. Cele care au ținut cel puțin o secundă valorau 0,89 $ fără comision și 0,25 $ cu Aave. În 101 minute obișnuite: 0,52 $ și 0,13 $.
 
 Schimbarea ar costa contracte noi și un audit nou, deci nu am făcut-o. Prototipul testat este pe ramura `cercetare-comision`.
 
