@@ -173,10 +173,10 @@ export class Engine {
       const alive = new Set(this.estimates.filter((e) => e.netAfterLoanFee > 0).map((e) => this.gapKey(e)));
       for (const k of this.known.keys()) if (!alive.has(k)) this.known.delete(k); // diferenta s-a inchis: data viitoare este alta oportunitate
     }
-    this.analyzer.observeGaps(this.estimates, (a) => this.oracle.usd(a), now);
+    const gasUsd = toNumber(this.gas.lastPriceWei * TYPICAL_GAS, 18) * (this.oracle.eth ?? 0);
+    this.analyzer.observeGaps(this.estimates, (a) => this.oracle.usd(a), gasUsd, now);
     // o diferenta care persista este reluata la 3 secunde, chiar daca preturile nu s-au mai miscat
     if (this.deciding) return;
-    const gasUsd = toNumber(this.gas.lastPriceWei * TYPICAL_GAS, 18) * (this.oracle.eth ?? 0);
     const good = this.estimates.filter((e) => e.netAfterLoanFee > 0 && this.netUsd(e) > gasUsd * 0.5 && (this.cooldown.get(e.route.id) ?? 0) < now).sort((a, b) => this.netUsd(b) - this.netUsd(a)).slice(0, 3);
     if (!good.length) return;
     for (const e of good) this.cooldown.set(e.route.id, now + 3_000);

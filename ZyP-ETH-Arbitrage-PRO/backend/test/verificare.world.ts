@@ -27,7 +27,7 @@ export async function openWorld() {
     return e;
   };
   /** Analizatorul are deja istoric, ca in LIVE dupa o luna de simulare. */
-  const teach = (e: Engine) => e.analyzer.load(Array.from({ length: 60 }, (_, i) => ({ id: `invatat-${i}-${Math.random()}`, startedAt: i, routeId: "r", dexes: "CAMELOT_V3+UNISWAP_V3", features: [3, 5, 2, 0, 1, 0, 3, 3], marginBps: 20, lifetimeMs: i % 10 ? 5_000 : 100, survived: i % 10 !== 0, horizonMs: e.settings.executionLatencyMs })));
+  const teach = (e: Engine) => e.analyzer.load(Array.from({ length: 60 }, (_, i) => ({ id: `invatat-${i}-${Math.random()}`, startedAt: i, routeId: "r", dexes: "CAMELOT_V3+UNISWAP_V3", features: [3, 5, 2, 0, 1, 0, 3, 3], marginBps: 20, lifetimeMs: i % 10 ? 5_000 : 100, survived: i % 10 !== 0, worthUsd: 0.5, horizonMs: e.settings.executionLatencyMs })));
   const ready = async (e: Engine) => { await e.start(); await e.updateSettings({ minNetProfitUsd: 0.5, maxRiskScore: 90, minExecutionProbability: 0 }, "test"); teach(e); await until("piata", () => e.scans > 3 && e.estimates.length > 0 && e.addressChecks); await e.gas.gasPrice(0); (e.env as any).AUDIT_CODEHASH = e.executor.contractState!.codehash; return e; };
   /** Retea, baza de date si Redis curate si un motor nou: probele nu depind una de alta. */
   let snapshot = await rpc.send("evm_snapshot", []), current: Engine | undefined;

@@ -55,7 +55,7 @@ export function liveRehearsal(stage: () => Stage) {
   it("fara destule observatii ale pietei LIVE nu porneste: sansa de executie nu se poate estima", async () => {
     assert.deepEqual(refused(await activate()), ["analyzer"]); // restul listei este gata
     // 25 de diferente observate, ca si cum simularea ar fi mers o vreme; 20 dintre ele au tinut mai mult de 500 ms
-    await s.db.pool.query("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived) SELECT 'proba-' || i, now() - make_interval(mins => i), 'proba', 'CAMELOT_V3+UNISWAP_V3', 8, ARRAY[2, 5, 2, 0, 1, 0, 3, 3], 500, CASE WHEN i % 5 = 0 THEN 200 ELSE 900 END, i % 5 <> 0 FROM generate_series(1, 25) i");
+    await s.db.pool.query("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, worth_usd, lifetime_ms, survived) SELECT 'proba-' || i, now() - make_interval(mins => i), 'proba', 'CAMELOT_V3+UNISWAP_V3', 8, ARRAY[2, 5, 2, 0, 1, 0, 3, 3], 500, 0.5, CASE WHEN i % 5 = 0 THEN 200 ELSE 900 END, i % 5 <> 0 FROM generate_series(1, 25) i");
     engine.analyzer.load(await s.db.loadGaps()); assert.ok(engine.analyzer.observations >= 25);
   });
 

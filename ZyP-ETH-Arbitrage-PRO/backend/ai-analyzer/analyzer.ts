@@ -6,8 +6,8 @@ import { evaluate, LogisticModel, type Metrics, wilson } from "./model.js";
 export const FEATURES = ["log marja (bps)", "log lichiditate minimă (USD)", "număr de schimburi", "trece prin Camelot V2", "trece prin Camelot V3", "trece prin Camelot V4", "volatilitate (bps/min)", "log suma optimă (USD)"];
 
 /** O diferenta de pret observata pe piata: cand a aparut, cat a tinut si daca mai exista dupa timpul de executie. */
-export interface GapEvent { id: string; startedAt: number; routeId: string; dexes: string; features: number[]; marginBps: number; lifetimeMs: number | null; survived: boolean | null; horizonMs: number }
-interface OpenGap extends GapEvent { pools: string[]; lastSeen: number }
+export interface GapEvent { id: string; startedAt: number; routeId: string; dexes: string; features: number[]; marginBps: number; lifetimeMs: number | null; survived: boolean | null; horizonMs: number; /** Cat ar fi lasat la aparitie, dupa comisionul Aave si inainte de gas. */ worthUsd: number }
+interface OpenGap extends GapEvent { pools: string[]; lastSeen: number; floor: number }
 
 export const MIN_FOR_RATE = 20;
 const MIN_FOR_MODEL = 200, MIN_PER_CLASS = 20;
@@ -73,26 +73,27 @@ export class Analyzer {
 
   /**
    * Se apeleaza la fiecare stare noua, cu toate traseele estimate. O diferenta se numara o singura data, chiar daca apare pe mai multe trasee.
-   * Se numara numai cele care ar lasa ceva dupa comisionul Aave: diferentele de praf raman deschise la nesfarsit fiindca nu le vrea nimeni si
-   * ar face ca sansele celor adevarate sa para mai mari decat sunt. O diferenta se considera inchisa cand scade sub jumatate din acest prag.
+   * Se numara numai cele care acopera comisionul Aave si gasul. Cele mai mici raman deschise multe secunde fiindca nu le vrea nimeni si ar face ca
+   * sansele celor adevarate sa para mult mai mari decat sunt: pe retea, cele care acopera gasul sunt luate in cel mult un bloc (docs/PIATA.md).
+   * O diferenta se considera inchisa cand scade sub jumatate din pragul de la aparitie. Fara pretul gasului nu stim ce merita numarat.
    */
-  observeGaps(estimates: RouteEstimate[], usd: (address: string) => number | null, now = Date.now()) {
-    const worth = (e: RouteEstimate) => e.netAfterLoanFee * (usd(e.route.asset.address) ?? 0), alive = new Map(estimates.filter((e) => worth(e) >= MIN_WORTH_USD / 2).map((e) => [e.route.id, e]));
+  observeGaps(estimates: RouteEstimate[], usd: (address: string) => number | null, gasUsd: number, now = Date.now()) {
+    const worth = (e: RouteEstimate) => e.netAfterLoanFee * (usd(e.route.asset.address) ?? 0), value = new Map(estimates.map((e) => [e.route.id, worth(e)])), floor = gasUsd > 0 ? Math.max(MIN_WORTH_USD, gasUsd) : Infinity;
     for (const [id, g] of this.open) {
-      const age = now - g.startedAt, still = alive.has(id);
+      const age = now - g.startedAt, still = (value.get(id) ?? 0) >= g.floor / 2;
       if (still) { g.lastSeen = now; if (g.survived === null && age >= g.horizonMs) g.survived = true; if (age > 600_000) this.close(id, g, age); } // peste 10 minute nu mai este o ocazie, este o diferenta permanenta
       else { if (g.survived === null) g.survived = age >= g.horizonMs; this.close(id, g, age); }
     }
-    for (const e of [...alive.values()].filter((e) => worth(e) >= MIN_WORTH_USD).sort((a, b) => worth(b) - worth(a))) {
+    for (const e of estimates.filter((e) => worth(e) >= floor).sort((a, b) => worth(b) - worth(a))) {
       const pools = e.route.legs.map((l) => l.pool.id), price = usd(e.route.asset.address);
       if (price === null || this.open.has(e.route.id) || [...this.open.values()].some((g) => g.pools.some((p) => pools.includes(p)))) continue;
-      this.open.set(e.route.id, { id: `${e.route.id}@${now}`, startedAt: now, routeId: e.route.id, dexes: Analyzer.dexes(e.route), features: this.features(e, price), marginBps: e.marginBps, lifetimeMs: null, survived: null, horizonMs: this.horizonMs, pools, lastSeen: now });
+      this.open.set(e.route.id, { id: `${e.route.id}@${now}`, startedAt: now, routeId: e.route.id, dexes: Analyzer.dexes(e.route), features: this.features(e, price), marginBps: e.marginBps, lifetimeMs: null, survived: null, horizonMs: this.horizonMs, worthUsd: worth(e), pools, lastSeen: now, floor });
     }
     this.retrain();
   }
   private close(id: string, g: OpenGap, age: number) {
     this.open.delete(id);
-    const { pools: _p, lastSeen: _l, ...event } = g, done = { ...event, lifetimeMs: age };
+    const { pools: _p, lastSeen: _l, floor: _f, ...event } = g, done = { ...event, lifetimeMs: age };
     this.closed.push(done); if (this.closed.length > 5_000) this.closed.shift();
     this.onClosed?.(done);
   }

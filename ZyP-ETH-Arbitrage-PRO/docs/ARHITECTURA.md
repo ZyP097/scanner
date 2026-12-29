@@ -84,7 +84,7 @@ Adresele, tokenurile și limitele stau într-un singur fișier, iar motorul cite
 ## Decizii care pot surprinde
 
 - **Fonduri aproape goale.** Un fond fără lichiditate în jurul prețului curent poate arăta diferențe uriașe pe hârtie. Traseele sunt ordonate după folosul în dolari, nu după procent, iar asemenea fonduri ajung la coada listei.
-- **Diferențele mici rămân deschise mult timp**, fiindcă nu le vrea nimeni. De aceea analizatorul învață numai din cele care ar lăsa măcar jumătate de cent după comisionul Aave; altfel ar supraestima șansele celor adevărate.
+- **Diferențele mici rămân deschise mult timp**, fiindcă nu le vrea nimeni. De aceea analizatorul învață numai din cele care acoperă comisionul Aave și gasul; altfel ar supraestima mult șansele celor adevărate. [Pe rețea](PIATA.md), cele care acoperă gasul sunt luate aproape toate în cel mult un bloc.
 - **Redis este obligatoriu pentru execuție.** Fără el nu putem garanta că aceeași oportunitate nu este trimisă de două ori, deci nu executăm.
 - **Fără date nu înseamnă da.** În LIVE, o probabilitate necunoscută respinge oportunitatea, iar sub 20 de diferențe observate LIVE nici nu pornește. În simulare este doar notată. Ce se vede pe o rețea de probă nu intră în aceste date.
 - **Contractul are aceeași amprentă pe orice calculator.** Codul este compilat fără amprenta metadatelor: altfel ea se schimba când se schimba un test, iar motorul din Docker refuza chiar contractul publicat.

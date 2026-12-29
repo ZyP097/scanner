@@ -10,7 +10,7 @@ Fă întâi o lună de simulare pe serverul tău și uită-te în pagina **Profi
 - suma lor pe lună depășește clar costul serverului, al furnizorului RPC și al auditului;
 - pagina **AI** arată că diferențele de felul lor mai există după timpul tău de execuție.
 
-Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns înaintea ta.
+Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns înaintea ta. Ce au câștigat ei cu adevărat este în [PIATA.md](PIATA.md): pe aceste fonduri, aproape tot se ia în cel mult o jumătate de secundă.
 
 ## Cât costă
 
@@ -50,7 +50,7 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 | Limitele din contract | Configurate; motorul nu cere mai mult slippage decât permite contractul |
 | Contractul | Pornit de administrator |
 | Simularea finală | Reușită prin contractul publicat, în ultimele 5 minute |
-| Analizatorul | A observat cel puțin 20 de diferențe de preț; altfel nu poate estima șansa de execuție |
+| Analizatorul | A observat cel puțin 20 de diferențe de preț peste costul gasului; altfel nu poate estima șansa de execuție. Cere zile de simulare |
 | Serviciile | PostgreSQL și Redis răspund; nicio oprire activă |
 
 ## Repetiția

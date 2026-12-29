@@ -34,7 +34,7 @@ Sus, tranzacțiile trimise în rețea, cu hash și link către Arbiscan. Jos, op
 
 ## AI
 
-Analizatorul învață numai din diferențele de preț pe care le vede motorul: când apar și cât țin. Trece prin trei stări:
+Analizatorul învață numai din diferențele de preț pe care le vede motorul și care acoperă comisionul Aave și gasul: când apar și cât țin. Trece prin trei stări:
 
 - **Strânge date**: sub 20 de observații, nu estimează nimic.
 - **Frecvențe observate**: spune câte diferențe asemănătoare au rezistat, cu limitele de încredere.

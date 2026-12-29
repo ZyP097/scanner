@@ -77,7 +77,7 @@ describe("Sume exacte", () => {
 
 describe("AI Analyzer", () => {
   it("fara date spune ca nu stie, nu inventeaza o probabilitate", () => { const p = new Analyzer(500).probability({ id: "x", asset: WETH, legs: [], strategy: "DIRECT" }, []); assert.equal(p.executionProbability, null); assert.match(p.method, /insuficiente/); });
-  const gap = (i: number, survived: boolean, margin: number): GapEvent => ({ id: String(i), startedAt: i, routeId: "r", dexes: "UNISWAP_V3", features: [Math.log1p(margin), 5, 2, 0, 0, 0, 3, 2], marginBps: margin, lifetimeMs: survived ? 2_000 : 200, survived, horizonMs: 500 });
+  const gap = (i: number, survived: boolean, margin: number): GapEvent => ({ id: String(i), startedAt: i, routeId: "r", dexes: "UNISWAP_V3", features: [Math.log1p(margin), 5, 2, 0, 0, 0, 3, 2], marginBps: margin, lifetimeMs: survived ? 2_000 : 200, survived, horizonMs: 500, worthUsd: 0.5 });
   const route = { id: "x", asset: WETH, strategy: "MULTI_POOL" as const, legs: [{ pool: pool("u", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }] };
   it("cu putine date foloseste frecventa observata, cu interval de incredere", () => {
     const a = new Analyzer(500); a.load(Array.from({ length: 40 }, (_, i) => gap(i, i % 4 === 0, 3))); const p = a.probability(route, gap(0, true, 3).features);
@@ -95,13 +95,15 @@ describe("AI Analyzer", () => {
   it("daca datele sunt zgomot, modelul nu este folosit", () => { const a = new Analyzer(500), rnd = lcg(11); a.load(Array.from({ length: 800 }, (_, i) => gap(i, rnd() < 0.5, rnd() * 40))); if (a.report().status === "MODEL ACTIV") assert.ok(a.metrics!.brier < a.metrics!.baselineBrier); assert.ok(Math.abs(a.probability(route, gap(0, true, 20).features).executionProbability! - 0.5) < 0.1); });
   it("durata unei diferente se masoara o singura data, chiar daca apare pe mai multe trasee", () => {
     const a = new Analyzer(500), e = (id: string, pools: string[], m: number) => ({ route: { id, asset: WETH, strategy: "DIRECT" as const, legs: pools.map((p) => ({ pool: pool(p, "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC })) }, marginBps: m, optimalAmount: 1, grossProfit: 0, netAfterLoanFee: m / 10_000 }), usd = () => 1550;
-    a.observeGaps([e("r1", ["a", "b"], 5), e("r2", ["a", "c"], 4)], usd, 0); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 300); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 700); a.observeGaps([], usd, 900);
+    a.observeGaps([e("r1", ["a", "b"], 5), e("r2", ["a", "c"], 4)], usd, 0.03, 0); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 0.03, 300); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 0.03, 700); a.observeGaps([], usd, 0.03, 900);
     assert.equal(a.closed.length, 1); assert.equal(a.closed[0].survived, true); assert.equal(a.closed[0].lifetimeMs, 900);
-    a.observeGaps([e("r1", ["a", "b"], 5)], usd, 1_000); a.observeGaps([], usd, 1_200); assert.equal(a.closed[1].survived, false);
+    a.observeGaps([e("r1", ["a", "b"], 5)], usd, 0.03, 1_000); a.observeGaps([], usd, 0.03, 1_200); assert.equal(a.closed[1].survived, false); assert.ok(Math.abs(a.closed[0].worthUsd - 0.775) < 1e-9);
   });
-  it("diferentele de praf nu intra in datele de invatare", () => {
-    const a = new Analyzer(500), dust = { route: { id: "p", asset: WETH, strategy: "DIRECT" as const, legs: [{ pool: pool("a", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }] }, marginBps: 900, optimalAmount: 1e-6, grossProfit: 1e-7, netAfterLoanFee: 1e-7 };
-    a.observeGaps([dust], () => 1550, 0); a.observeGaps([], () => 1550, 900); assert.equal(a.closed.length, 0);
+  it("in datele de invatare intra numai diferentele care acopera gasul, iar pragul ramane cel de la aparitie", () => {
+    const a = new Analyzer(500), e = (net: number) => [{ route: { id: "p", asset: WETH, strategy: "DIRECT" as const, legs: [{ pool: pool("a", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }] }, marginBps: 900, optimalAmount: 1, grossProfit: net, netAfterLoanFee: net }], usd = () => 1_500, seen = (net: number, gas: number, at: number) => a.observeGaps(e(net), usd, gas, at);
+    seen(1e-7, 0.03, 0); seen(0.0000133, 0.03, 100); a.observeGaps([], usd, 0.03, 900); assert.equal(a.closed.length, 0); // praf, apoi doi centi: sub gasul de trei centi
+    seen(0.001, 0, 1_000); a.observeGaps([], usd, 0, 1_900); assert.equal(a.closed.length, 0); // pretul gasului nu se stie inca
+    seen(0.00004, 0.03, 2_000); seen(0.00004, 5, 2_700); assert.equal(a.closed.length, 0); a.observeGaps([], usd, 5, 2_800); assert.equal(a.closed.length, 1); assert.equal(a.closed[0].lifetimeMs, 800); // gasul s-a scumpit intre timp, diferenta nu a disparut
   });
   it("AUC, Brier si intervalul Wilson au valorile cunoscute", () => { const m = evaluate([0.9, 0.8, 0.3, 0.1], [1, 1, 0, 0], 0.5); assert.equal(m.auc, 1); assert.ok(Math.abs(m.brier - 0.0375) < 1e-12); assert.equal(evaluate([0.5, 0.5], [1, 0], 0.5).auc, 0.5); const [lo, hi] = wilson(5, 10); assert.ok(Math.abs(lo - 0.2366) < 1e-3 && Math.abs(hi - 0.7634) < 1e-3); });
   it("modelul poate fi explicat", () => { const m = new LogisticModel(["a", "b"]).train([[0, 1], [1, 1], [2, 1], [3, 1]], [0, 0, 1, 1]); assert.equal(m.explain([3, 1])[0].name, "a"); assert.ok(m.explain([3, 1])[0].effect > 0); });
