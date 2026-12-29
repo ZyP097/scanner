@@ -50,6 +50,9 @@ export default defineConfig({
           },
         }
       : {}),
+    // doar citire: verificari si estimari de cost, fara nicio cheie
+    arbitrumRead: { type: "http", chainType: "generic", chainId: 42161, url: process.env.ARBITRUM_RPC_URL ?? "https://arb1.arbitrum.io/rpc" },
+    // publicare: cheia vine din mediu sau, mai bine, din seiful criptat ("npx hardhat keystore set DEPLOYER_PRIVATE_KEY")
     arbitrum: {
       type: "http",
       chainType: "generic",

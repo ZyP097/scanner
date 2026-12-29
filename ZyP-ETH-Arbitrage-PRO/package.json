@@ -15,6 +15,7 @@
     "test:integration": "hardhat test mocha test/integration/realDex.test.ts",
     "test:security": "hardhat test mocha test/security/reentrancy.test.ts && hardhat test solidity",
     "test:fork": "hardhat test mocha test/fork/arbitrum.test.ts",
+    "test:report": "node scripts/test-report.mjs",
     "coverage": "hardhat test mocha test/unit/ZyPArbitrage.test.ts test/security/reentrancy.test.ts --coverage"
   },
   "dependencies": {

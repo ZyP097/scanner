@@ -13,5 +13,5 @@ export interface NetworkConfig {
   sources: Record<string, string>;
 }
 
-/** Sursa unica a adreselor: aceleasi valori sunt folosite de deployment, de teste si de backend. */
-export const arbitrum: NetworkConfig = JSON.parse(readFileSync(new URL("../../config/arbitrum.json", import.meta.url), "utf8"));
+/** Sursa unica a adreselor: aceleasi valori sunt folosite de deployment, de teste si de backend. NETWORK_FILE: alta retea, numai pentru probe locale. */
+export const arbitrum: NetworkConfig = JSON.parse(readFileSync(process.env.NETWORK_FILE ?? new URL("../../config/arbitrum.json", import.meta.url), "utf8"));
