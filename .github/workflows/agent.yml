@@ -19,7 +19,7 @@ jobs:
           set -a; . ./test.env; set +a
           curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/test-data/agent.json" -o agent.json || true
           if [ -f diag.mjs ]; then node diag.mjs 2>&1 | tee log.txt; fi
-          node agent.mjs agent.json 2>&1 | tee -a log.txt
+          [ -n "$NETS" ] && node agent.mjs agent.json 2>&1 | tee -a log.txt || true
       - name: Salveaza
         if: always()
         run: |
