@@ -25,7 +25,7 @@ export default function Profit() {
         {s.passedAllChecks > 0 && <div className="mt-3"><Note>Dacă toate cele care au trecut verificările ar fi fost prinse la timp, ar fi însumat {usd(s.estimatedNetUsd)}. În realitate, o parte ar fi luate de boți mai rapizi.</Note></div>}
       </Panel>
       <Chart title="Cât lipsește până la profit" note="Rezultatul celui mai bun traseu din fiecare minut, ca procent din suma împrumutată, după toate costurile. Simulat." points={net} kind="zero" format={signedPct} empty="Se adaugă o valoare pe minut cât timp motorul rulează." />
-      <div className="grid gap-5 lg:grid-cols-2"><Chart title="Prețul ETH" note="Chainlink, în dolari." points={eth} kind="line" format={plain} empty="Se adaugă o valoare pe minut." height={180} /><Chart title="Prețul gasului pe Arbitrum" note="Prețul de bază al blocului." points={gas} kind="line" format={gwei} empty="Se adaugă o valoare pe minut." height={180} /></div>
+      <div className="grid gap-5 lg:grid-cols-2"><Chart title="Prețul ETH" note="Chainlink, în dolari." points={eth} kind="line" format={plain} empty="Se adaugă o valoare pe minut." height={180} /><Chart title="Prețul gasului pe Arbitrum" note="Prețul de bază al blocului." points={gas} kind="line" format={gwei} step={0.0001} empty="Se adaugă o valoare pe minut." height={180} /></div>
     </div>
   );
 }

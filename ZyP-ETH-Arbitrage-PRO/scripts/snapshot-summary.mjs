@@ -8,6 +8,7 @@ console.log("Stare:", JSON.stringify(o.status));
 console.log("Scanner:", JSON.stringify(o.scanner), "| bloc", o.scanner.block, "| gas", o.gas.gwei, "gwei | adrese", o.addresses && `${o.addresses.confirmed}/${o.addresses.total}`);
 console.log("Aave:", JSON.stringify(o.aaveLiquidity), "| preturi", o.prices.map((p) => `${p.symbol} ${p.usd}`).join(", "));
 console.log("Servere:", o.rpc.map((r) => `${r.host} ${r.ok ? "da" : "nu"} ${r.latencyMs} ms, ${r.requests} cereri${r.lastError ? `, ${r.lastError.slice(0, 60)}` : ""}`).join(" | "));
+if (o.headStream) console.log("WebSocket:", JSON.stringify(o.headStream));
 for (const [why, n] of Object.entries(o.scanner.quoteFailures ?? {}).slice(0, 16)) console.log(`  cotatie esuata x${n}: ${why}`);
 console.log("\nPiata, cele mai bune trasee (cotatii exacte):");
 for (const r of m.rows.slice(0, 12)) console.log(`  ${r.netProfitUsd.toFixed(4)} $ net | ${r.differenceBps.toFixed(2)} bps | suma ${r.amount.toPrecision(4)} ${r.assetSymbol} | gas ${r.estimatedGasUsd?.toFixed(4)} | Aave ${r.flashLoanFeeUsd.toFixed(4)} | lichiditate ${Math.round(r.liquidityUsd)} | volum ${r.volumeUsd === null ? "?" : Math.round(r.volumeUsd)} | ${r.status} | ${r.path}`);
