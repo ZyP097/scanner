@@ -1,16 +1,13 @@
 #!/bin/bash
-# Runda 1: scannerul vechi neschimbat, numai pe Arbitrum, cu setul lui cel mai larg si separat in modul rapid; plus o sonda pentru schimburile care ii lipsesc
+# Rundele 2-3: scannerul extins (toate fondurile active, plus DEX-urile pe care cel vechi nu le vede) si recensamantul arbitrajelor deja facute.
+# Runda 1 (scannerul vechi neschimbat pe setul lui larg si sonda) este in istoricul ramurii.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-node cercetare/sonda.mjs > /tmp/sonda.txt 2>&1 &
-S=$!
-WIDE=1 NETS=arb MINUTES=${MIN:-24} SELFTEST=1 node agent.mjs /tmp/larg.json > /tmp/larg.log 2>&1 &
-A=$!
-sleep 5
-WIDE=0 NETS=arb MINUTES=${MIN:-24} SELFTEST=1 node agent.mjs /tmp/rapid.json > /tmp/rapid.log 2>&1 &
-B=$!
-wait $S; cat /tmp/sonda.txt
-wait $A $B
-tail -4 /tmp/larg.log | cut -c1-1500; tail -4 /tmp/rapid.log | cut -c1-1500
-node cercetare/arata.mjs /tmp/larg.json larg
-node cercetare/arata.mjs /tmp/rapid.json rapid
+ORE=${ORE:-12} PAS=100 timeout 1200 node cercetare/arbitraje.mjs > /tmp/arb.txt 2>&1 &
+C=$!
+MIN=${MIN:-28} LISTA=1 COADA=45000 timeout 2160 node cercetare/nou.mjs > /tmp/nou.txt 2>&1 &
+N=$!
+wait $C; echo "=== RECENSAMANT cod $?"; cat /tmp/arb.txt
+wait $N; echo "=== SCANNER cod $?"; cat /tmp/nou.txt
+# aceeasi fereastra de timp ca scannerul: ce s-a luat cu adevarat, ca sa vedem cat a vazut el
+ORE=0.62 PAS=50 TOATE=0.62 timeout 240 node cercetare/arbitraje.mjs > /tmp/arb2.txt 2>&1; echo "=== FEREASTRA cod $?"; grep -E '^(#|R |ARB|PRIOR|  verif|CU IMPR|D |TRIMIT)' /tmp/arb2.txt
