@@ -8,7 +8,7 @@ const text = (h: string | null) => { if (!h) return ""; const len = Number(word(
 /** La pornire si apoi din ora in ora: contractele oficiale se recunosc reciproc pe retea? */
 export async function verifyNetworkAddresses(provider: FailoverProvider, net: NetworkConfig): Promise<AddressCheck[]> {
   const same = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase(), checks: { name: string; address: string; data: string; test: (h: string | null) => [boolean, string] }[] = [];
-  const link = (name: string, address: string, data: string, expected: string) => checks.push({ name, address, data, test: (h) => [same(addressAt(h), expected), `${addressAt(h) ?? "fara raspuns"}`] });
+  const link = (name: string, address: string, data: string, expected: string) => checks.push({ name, address, data, test: (h) => [same(addressAt(h), expected), `${addressAt(h) ?? "fără răspuns"}`] });
   link("Aave PoolAddressesProvider -> Pool", net.aave.addressesProvider, "0x026b1d5f", net.aave.pool);
   link("Aave Pool -> PoolAddressesProvider", net.aave.pool, "0x0542975c", net.aave.addressesProvider);
   link("Uniswap SwapRouter -> Factory", net.uniswapV3.router, "0xc45a0155", net.uniswapV3.factory);

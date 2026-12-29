@@ -17,7 +17,7 @@ export function loadNetwork(name = "arbitrum", explicit = process.env.NETWORK_FI
   if (explicit) return parse(readFileSync(explicit, "utf8"));
   const candidates = [new URL(`../../config/${name}.json`, import.meta.url), new URL(`../../../config/${name}.json`, import.meta.url)];
   const file = candidates.find((u) => existsSync(u));
-  if (!file) throw new Error(`Lipseste config/${name}.json`);
+  if (!file) throw new Error(`Lipsește config/${name}.json`);
   return parse(readFileSync(file, "utf8"));
 }
 function parse(text: string): NetworkConfig {
@@ -33,5 +33,5 @@ export function loadArtifact(contract: string): { abi: any[]; bytecode: string; 
     const u = new URL(base + path, import.meta.url);
     if (existsSync(u)) return JSON.parse(readFileSync(u, "utf8"));
   }
-  throw new Error(`Lipseste codul compilat pentru ${contract}. Ruleaza "npm run build" in radacina proiectului.`);
+  throw new Error(`Lipsește codul compilat pentru ${contract}. Rulează "npm run build" în rădăcina proiectului.`);
 }

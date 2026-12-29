@@ -56,10 +56,10 @@ export class Lens {
 
   /** Numele erorii din contract, cu valorile ei. */
   explain(data: string): string {
-    if (!data || data === "0x") return "tranzactie anulata fara motiv";
+    if (!data || data === "0x") return "tranzacție anulată fără motiv";
     for (const i of this.errors) {
       try { const e = i.parseError(data); if (e) return e.name === "Error" ? String(e.args[0]) : `${e.name}(${e.args.map(String).join(", ")})`; } catch { /* nu este din acest contract */ }
     }
-    return `eroare necunoscuta ${data.slice(0, 10)}`;
+    return `eroare necunoscută ${data.slice(0, 10)}`;
   }
 }

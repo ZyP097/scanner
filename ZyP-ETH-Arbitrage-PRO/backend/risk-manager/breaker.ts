@@ -21,23 +21,23 @@ export class CircuitBreaker {
   trip(reason: string) {
     if (this.open) return;
     this.open = true; this.reason = reason; this.since = Date.now();
-    this.bus.notify("SECURITY_ALERT", "critical", `Siguranta automata a oprit executia: ${reason}`);
+    this.bus.notify("SECURITY_ALERT", "critical", `Siguranța automată a oprit execuția: ${reason}`);
     this.onChange?.(this.state());
   }
   stop(by: string) {
     if (this.emergencyStop) return;
-    this.emergencyStop = true; this.since = Date.now(); this.reason = `oprire de urgenta (${by})`;
-    this.bus.notify("EMERGENCY_STOP", "critical", `Oprire de urgenta activata: ${by}`);
+    this.emergencyStop = true; this.since = Date.now(); this.reason = `oprire de urgență (${by})`;
+    this.bus.notify("EMERGENCY_STOP", "critical", `Oprire de urgență activată: ${by}`);
     this.onChange?.(this.state());
   }
   reset(by: string) {
     this.open = false; this.emergencyStop = false; this.reason = null; this.since = null; this.failedInARow = 0;
-    this.bus.notify("BOT_STARTED", "info", `Executia poate continua, repornita de ${by}`);
+    this.bus.notify("BOT_STARTED", "info", `Execuția poate continua, repornită de ${by}`);
     this.onChange?.(this.state());
   }
   success() { this.failedInARow = 0; this.onChange?.(this.state()); }
   failure(reason: string) {
     this.failedInARow++;
-    if (this.failedInARow >= this.maxFailures()) this.trip(`${this.failedInARow} tranzactii esuate la rand, ultima: ${reason}`); else this.onChange?.(this.state());
+    if (this.failedInARow >= this.maxFailures()) this.trip(`${this.failedInARow} tranzacții eșuate la rând, ultima: ${reason}`); else this.onChange?.(this.state());
   }
 }

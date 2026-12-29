@@ -14,6 +14,12 @@ export const fromNumber = (v: number, decimals: number): bigint => {
   const digits = Math.min(decimals, 9);
   return BigInt(Math.floor(v * 10 ** digits)) * 10n ** BigInt(decimals - digits);
 };
+/** Numar pentru texte citite de oameni, cu virgula zecimala. digits = cel mult atatea zecimale, min = cel putin. */
+export const human = (v: number, digits = 2, min = digits) => new Intl.NumberFormat("ro-RO", { minimumFractionDigits: min, maximumFractionDigits: digits }).format(v);
+/** Dolari, cu mai multe zecimale la sumele foarte mici. */
+export const dollars = (v: number) => `${human(v, Math.abs(v) < 1 && v !== 0 ? 4 : 2)} $`;
+/** Puncte de baza aratate ca procent. */
+export const percent = (bps: number, digits = 2) => `${human(bps / 100, digits)}%`;
 /** JSON care pastreaza bigint ca text zecimal. */
 export const toJson = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x));
 export const plain = <T>(v: T): any => JSON.parse(toJson(v));

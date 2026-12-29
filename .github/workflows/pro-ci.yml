@@ -102,3 +102,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: snapshot, path: snapshot, if-no-files-found: ignore }
+  frontend:
+    name: Dashboard (tipuri si build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { NEXT_TELEMETRY_DISABLED: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run build -w frontend
+      - run: npm run check -w frontend
+      - name: Varianta publica, doar citire
+        run: npm run build:static -w frontend

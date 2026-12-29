@@ -21,9 +21,10 @@ export const MIN_WORTH_USD = 0.005;
 
 /**
  * Toate traseele inchise cu 2, 3 si 4 schimburi care pornesc din tokenurile imprumutate, in ordinea folosului: intai cele
- * care lasa ceva dupa comisionul Aave (dupa suma), apoi cele mai aproape de prag (dupa marja), la urma fondurile aproape goale.
+ * care lasa ceva dupa comisionul Aave (dupa suma), apoi cele mai aproape de prag (dupa marja), la urma cele prin fonduri aproape
+ * goale sau sub lichiditatea minima ceruta, prin care oricum nu am avea voie sa executam.
  */
-export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets: Token[], loanFee: number, limit = 400, usd: (address: string) => number | null = () => 1): RouteEstimate[] {
+export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets: Token[], loanFee: number, limit = 400, usd: (address: string) => number | null = () => 1, minLiquidityUsd = 0): RouteEstimate[] {
   const out = new Map<string, Map<string, Edge[]>>(), tokens = new Map<string, Token>();
   for (const pool of pools) {
     const s = states.get(pool.id);
@@ -44,7 +45,7 @@ export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets
     if (ids.size !== path.length) return; // un fond nu poate aparea de doua ori
     const t = path.slice(1).reduce((c, e) => chain(c, e.curve), path[0].curve), legs = path.map((e) => e.leg);
     const x = optimalInput(t, loanFee), gross = x ? output(t, x) - x : 0;
-    const net = x ? gross - x * loanFee : 0, worth = net * (usd(asset.address) ?? 0), deep = path.every((e) => depth.get(e.leg.pool.id)! >= MIN_DEPTH_USD);
+    const net = x ? gross - x * loanFee : 0, worth = net * (usd(asset.address) ?? 0), deep = path.every((e) => depth.get(e.leg.pool.id)! >= MIN_DEPTH_USD && e.leg.pool.liquidityUsd >= minLiquidityUsd);
     results.push({ route: { id: routeId(asset, legs), asset, legs, strategy: strategyOf(legs) }, marginBps: marginBps(t), optimalAmount: x, grossProfit: gross, netAfterLoanFee: net, worth, tier: worth >= MIN_WORTH_USD ? 2 : deep ? 1 : 0 });
   };
   for (const asset of assets) {

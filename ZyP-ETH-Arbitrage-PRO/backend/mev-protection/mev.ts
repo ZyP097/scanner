@@ -14,9 +14,9 @@ export function assessMev(costs: CostBreakdown, minProfitUsd: number, privateCha
     worstCaseProfitUsd: Math.max(minProfitUsd, costs.netProfitUsd - costs.mevExposureUsd),
     channel: privateChannel ? "direct la sequencerul Arbitrum" : "prin serverul RPC configurat",
     notes: [
-      "Sub profitul minim, contractul anuleaza tranzactia: se pierde doar gasul.",
-      "Daca un bot mai rapid ia ocazia, tranzactia se anuleaza si costa gasul.",
-      privateChannel ? "Trimiterea directa la sequencer evita furnizorul RPC, dar nu garanteaza ordinea." : "Furnizorul RPC vede tranzactia inaintea sequencerului.",
+      "Sub profitul minim, contractul anulează tranzacția: se pierde doar gasul.",
+      "Dacă un bot mai rapid ia ocazia, tranzacția se anulează și costă gasul.",
+      privateChannel ? "Trimiterea directă la sequencer evită furnizorul RPC, dar nu garantează ordinea." : "Furnizorul RPC vede tranzacția înaintea sequencerului.",
     ],
   };
 }
@@ -26,6 +26,6 @@ export async function checkSequencerEndpoint(net: NetworkConfig): Promise<{ ok: 
   try {
     const r = await fetch(net.sequencerEndpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: ["0x"] }), signal: AbortSignal.timeout(5_000) });
     const j = (await r.json()) as { error?: { message?: string } };
-    return { ok: !!j.error, detail: j.error?.message ?? "raspuns neasteptat" };
+    return { ok: !!j.error, detail: j.error?.message ?? "răspuns neașteptat" };
   } catch (e) { return { ok: false, detail: errorText(e) }; }
 }

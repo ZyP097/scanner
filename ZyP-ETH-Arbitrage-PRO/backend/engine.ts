@@ -19,13 +19,14 @@ import { computeCosts } from "./profit-engine/profit.js";
 import { CircuitBreaker } from "./risk-manager/breaker.js";
 import { assess } from "./risk-manager/risk.js";
 import { FailoverProvider } from "./rpc/client.js";
+import { HeadStream } from "./rpc/heads.js";
 import { Multicall } from "./rpc/multicall.js";
 import { discoverPools, parseState, refreshLiquidity, spotPrice, stateCalls } from "./scanner/pools.js";
 import { findRoutes, pathText } from "./scanner/routes.js";
 import { Bus } from "./shared/events.js";
 import { log } from "./shared/logger.js";
 import type { MarketRow, Mode, Opportunity, Pool, PoolState, RouteEstimate } from "./shared/types.js";
-import { errorText, fromNumber, sleep, toNumber } from "./shared/util.js";
+import { dollars, errorText, fromNumber, human, percent, sleep, toNumber } from "./shared/util.js";
 
 const logger = log("motor");
 const ZERO_ADAPTERS = { uniswap: "0x0000000000000000000000000000000000000001", camelot: "0x0000000000000000000000000000000000000002" };
@@ -56,6 +57,8 @@ export class Engine {
   sequencerEndpoint: { ok: boolean; detail: string } | null = null;
   lastSimulation: { ok: boolean; at: number; detail: string } | null = null;
   aaveLiquidity: Record<string, number> = {};
+  infrastructureUsd = 0;
+  heads: HeadStream | null = null;
   /** Cotatii exacte care nu au reusit la ultima actualizare a tabelului, cu motivul lor. */
   quoteFailures: Record<string, number> = {};
   private anomalies = new Map<string, { text: string; until: number }>();
@@ -70,6 +73,8 @@ export class Engine {
     this.breaker = new CircuitBreaker(this.bus, () => this.settings.maxFailedTransactions);
     this.executor = new Executor({ env, net, provider: this.provider, lens: this.lens, gas: this.gas, oracle: this.oracle, db, cache, breaker: this.breaker, bus: this.bus, metrics: this.metrics, settings: () => this.settings, explorer: net.explorer });
     this.analyzer.onClosed = (g) => { if (db.ok) void db.saveGap(g).catch((e) => logger.warn(errorText(e))); };
+    this.infrastructureUsd = this.infrastructureShare(0);
+    if (env.WS_RPC_URL && env.EXECUTION_MODE !== "TEST") this.heads = new HeadStream(env.WS_RPC_URL, () => this.wakeUp());
     this.breaker.onChange = (s) => { if (db.ok) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
     this.bus.on("opportunity", (o) => { if (!this.recent.includes(o)) { this.recent.unshift(o); this.recent.length = Math.min(this.recent.length, 200); } });
   }
@@ -88,8 +93,8 @@ export class Engine {
       if (!(await Executor.isLocalFork(this.provider))) throw new Error("Modul TEST cere un fork local (Hardhat sau Anvil). Nodul configurat nu este unul.");
       this.executor.mode = "TEST";
     }
-    await this.until("preturile Chainlink", async () => { await this.oracle.refresh(); if (this.oracle.eth === null) throw new Error("ETH/USD nu are pret proaspat"); });
-    await this.until("fondurile", async () => { this.pools = await discoverPools(this.net, this.multicall, this.oracle, 300); if (!this.pools.length) throw new Error("niciun fond gasit"); });
+    await this.until("prețurile Chainlink", async () => { await this.oracle.refresh(); if (this.oracle.eth === null) throw new Error("ETH/USD nu are preț proaspăt"); });
+    await this.until("fondurile", async () => { this.pools = await discoverPools(this.net, this.multicall, this.oracle, 300); if (!this.pools.length) throw new Error("niciun fond găsit"); });
     await this.executor.refreshContract().catch((e) => logger.warn(errorText(e)));
     if (this.db.ok) await this.executor.recover();
     this.running = true; this.startedAt = Date.now();
@@ -102,17 +107,18 @@ export class Engine {
     this.every(60_000, () => this.refreshAave(), true);
     this.every(3_600_000, async () => { this.addressChecks = await verifyNetworkAddresses(this.provider, this.net); if (this.env.EXECUTION_MODE !== "TEST") this.sequencerEndpoint = await checkSequencerEndpoint(this.net); if (this.db.ok) await this.db.prune(); }, true);
     this.every(30_000, () => this.executor.refreshContract());
-    void this.loop();
+    this.heads?.start(); void this.loop();
+    void sleep(1_500).then(() => this.refreshRows()).catch((e) => logger.warn(errorText(e))); // tabelul apare imediat dupa prima scanare
     logger.info({ fonduri: this.pools.length, mod: this.mode, servere: this.provider.endpoints.length }, "motor pornit");
-    this.bus.notify("BOT_STARTED", "info", `Bot pornit in modul ${this.mode}, ${this.pools.length} fonduri urmarite`);
+    this.bus.notify("BOT_STARTED", "info", `Bot pornit în modul ${this.mode}, ${this.pools.length} fonduri urmărite`);
   }
   async stop() {
-    this.stopping = true; this.running = false; for (const t of this.timers) clearInterval(t);
-    this.bus.notify("BOT_STOPPED", "info", `Bot oprit dupa ${this.scans} scanari`);
+    this.stopping = true; this.running = false; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
+    this.bus.notify("BOT_STOPPED", "info", `Bot oprit după ${this.scans} scanări`);
     await sleep(300);
   }
   private async until(what: string, f: () => Promise<void>) {
-    for (let k = 0; !this.stopping; k++) try { return await f(); } catch (e) { logger.warn(`${what}: ${errorText(e)}`); if (k === 5) this.bus.notify("RPC_ERROR", "critical", `Nu pot citi ${what} din retea`); await sleep(Math.min(30_000, 1_000 * 2 ** k)); }
+    for (let k = 0; !this.stopping; k++) try { return await f(); } catch (e) { logger.warn(`${what}: ${errorText(e)}`); if (k === 5) this.bus.notify("RPC_ERROR", "critical", `Nu pot citi ${what} din rețea`); await sleep(Math.min(30_000, 1_000 * 2 ** k)); }
   }
   private every(ms: number, f: () => Promise<unknown>, now = false) {
     let busy = false; const run = async () => { if (busy || this.stopping) return; busy = true; try { await f(); } catch (e) { logger.warn(errorText(e)); } finally { busy = false; } };
@@ -125,17 +131,25 @@ export class Engine {
     while (!this.stopping) {
       const t = performance.now();
       try { await this.scan(); failures = 0; } catch (e) {
-        if (++failures === 5) this.bus.notify("RPC_ERROR", "warning", `Scanarea esueaza: ${errorText(e)}`);
+        if (++failures === 5) this.bus.notify("RPC_ERROR", "warning", `Scanarea eșuează: ${errorText(e)}`);
         logger.debug(errorText(e));
       }
       this.scanMs = performance.now() - t;
-      await sleep(Math.max(20, this.env.SCAN_INTERVAL_MS - this.scanMs) + (failures > 3 ? 1_000 : 0));
+      await this.pause(Math.max(20, this.env.SCAN_INTERVAL_MS - this.scanMs) + (failures > 3 ? 1_000 : 0));
     }
+  }
+
+  private wake: (() => void) | null = null; private newBlock = false;
+  /** Un bloc nou, anuntat prin WebSocket, porneste scanarea imediat. */
+  private wakeUp() { this.newBlock = true; this.wake?.(); }
+  private pause(ms: number) {
+    if (this.newBlock) { this.newBlock = false; return Promise.resolve(); }
+    return new Promise<void>((r) => { const done = () => { clearTimeout(t); this.wake = null; this.newBlock = false; r(); }, t = setTimeout(done, ms); this.wake = done; });
   }
 
   async scan() {
     const pools = this.pools, calls = pools.map(stateCalls), { blockNumber, results } = await this.multicall.read(calls.flat());
-    this.scans++; this.lastScanAt = Date.now(); this.metrics.inc("zyp_scans_total", "Scanari facute");
+    this.scans++; this.lastScanAt = Date.now(); this.metrics.inc("zyp_scans_total", "Scanări făcute");
     if (blockNumber !== null && this.lastBlock !== null && blockNumber < this.lastBlock) return; // server ramas in urma
     this.lastBlock = blockNumber;
     const raw = results.join(), now = Date.now();
@@ -145,7 +159,7 @@ export class Engine {
       pools.forEach((p, k) => { const s = parseState(p, results.slice(i, (i += calls[k].length))); if (s) this.states.set(p.id, s); else this.states.delete(p.id); });
       this.observe(pools);
       const assets = Object.keys(this.net.loanAssets).map((s) => this.net.tokens[s]);
-      this.estimates = findRoutes(pools, this.states, assets, 0.0005, 400, (a) => this.oracle.usd(a));
+      this.estimates = findRoutes(pools, this.states, assets, 0.0005, 400, (a) => this.oracle.usd(a), this.settings.minPoolLiquidityUsd);
       const alive = new Set(this.estimates.filter((e) => e.netAfterLoanFee > 0).map((e) => this.gapKey(e)));
       for (const k of this.known.keys()) if (!alive.has(k)) this.known.delete(k); // diferenta s-a inchis: data viitoare este alta oportunitate
     }
@@ -167,7 +181,7 @@ export class Engine {
     const results = await Promise.all(list.map((e) => this.process(e, blockNumber).catch((x) => { logger.warn(errorText(x)); return null; })));
     const approved = results.filter((x): x is NonNullable<typeof x> => !!x && x.o.risk.approved).sort((a, b) => b.o.costs.netProfitUsd - a.o.costs.netProfitUsd), [best, ...rest] = approved;
     for (const { o, fresh } of rest) {
-      o.status = "EXPIRED"; o.timeline.push({ step: "Alegerea traseului", at: Date.now(), ok: false, detail: `acelasi moment, alt traseu mai bun: ${pathText(best.o.route)}` });
+      o.status = "EXPIRED"; o.timeline.push({ step: "Alegerea traseului", at: Date.now(), ok: false, detail: `același moment, alt traseu mai bun: ${pathText(best.o.route)}` });
       if (fresh && this.db.ok) await this.db.setOpportunityStatus(o.id, o.status, o.timeline).catch((x) => logger.warn(errorText(x)));
     }
     if (!best || (this.mode === "SIMULATION" && !best.fresh)) return; // in simulare, o diferenta care persista se numara o singura data
@@ -191,12 +205,15 @@ export class Engine {
       const s = this.states.get(p.id); if (!s) continue;
       const found = this.analyzer.observePool(p, this.deviation(p), s.x * (this.oracle.usd(p.token0.address) ?? 0));
       if (found.length) this.anomalies.set(p.id, { text: found.join("; "), until: now + 30_000 });
+      if (p.liquidityUsd >= this.settings.minPoolLiquidityUsd) for (const f of found) if (f.includes("lichiditatea activă")) this.bus.notify("LOW_LIQUIDITY", "warning", f, { fond: p.id });
     }
     for (const [k, v] of this.anomalies) if (v.until < now) this.anomalies.delete(k);
   }
   currentAnomalies() { return [...this.anomalies].map(([pool, v]) => ({ pool, text: v.text })); }
 
   // ---------- o oportunitate, de la estimare la decizie ----------
+  /** Costul lunar al serverului, impartit la tranzactiile reusite din ultimele 30 de zile (cel putin una pe zi). */
+  private infrastructureShare(trades30: number) { return this.env.INFRASTRUCTURE_USD_PER_MONTH / Math.max(30, trades30); }
   private maxLoan(symbol: string, usd: number) { return Math.min(this.settings.maxLoanUsd / usd, Number(this.net.loanAssets[symbol].maxLoan)); }
 
   /** Intoarce null daca, la schimburile reale, diferenta nu acopera nici macar comisionul Aave. fresh = nu a mai fost inregistrata. */
@@ -216,18 +233,19 @@ export class Engine {
     const sim = await this.lens.simulate(route, request(1n), { maxSlippageBps: s.maxSlippageBps, maxPriceDeviationBps: this.net.limits.maxPriceDeviationBps });
     const data = this.lens.contract.encodeFunctionData("execute", [request(floor)]), gas = await this.gas.estimate(this.executor.contract?.address ?? ZERO_ADAPTERS.uniswap, data, sim.gasUsed);
     // profitul minim cerut in contract acopera si gasul: daca nu se atinge, tranzactia se anuleaza
-    const gasUsd = toNumber(gas.costWei, 18) * eth, wanted = fromNumber((s.minNetProfitUsd + gasUsd) / usd, asset.decimals), minProfit = wanted > floor ? wanted : floor;
-    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: minProfit, infrastructureUsd: 0 });
+    const gasUsd = toNumber(gas.costWei, 18) * eth, wanted = fromNumber((s.minNetProfitUsd + gasUsd + this.infrastructureUsd) / usd, asset.decimals), minProfit = wanted > floor ? wanted : floor;
+    const today = this.db.ok ? await this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0, trades30: 0 }; this.infrastructureUsd = this.infrastructureShare(today.trades30);
+    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: minProfit, infrastructureUsd: this.infrastructureUsd });
     if (costs.netProfitUsd < -0.5 * gasUsd) return null; // nu acopera nici jumatate din gas: zgomot, nu oportunitate
-    const amountText = `${toNumber(amount, asset.decimals).toFixed(asset.decimals === 6 ? 2 : 4)} ${asset.symbol}`, anomalies = route.legs.map((l) => this.anomalies.get(l.pool.id)?.text).filter((x): x is string => !!x);
+    const amountText = `${human(toNumber(amount, asset.decimals), asset.decimals === 6 ? 2 : 4)} ${asset.symbol}`, anomalies = route.legs.map((l) => this.anomalies.get(l.pool.id)?.text).filter((x): x is string => !!x);
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
-    const today = this.db.ok ? await this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0 }, loanUsd = toNumber(amount, asset.decimals) * usd;
+    const loanUsd = toNumber(amount, asset.decimals) * usd;
     const risk = assess({ mode: this.mode, settings: s, route, costs, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
     const o: Opportunity = { id, detectedAt, blockNumber: block, route, strategy: route.strategy, asset, amount, outs: q.outs, costs, risk, ai, status: risk.approved ? "APPROVED" : "REJECTED", mode: this.mode, timeline: [
-      { step: "Detectata", at: detectedAt, ok: true, detail: `marja ${e.marginBps.toFixed(2)} bps dupa taxele DEX` },
-      { step: "Simulata prin contract", at: Date.now(), ok: sim.ok, detail: sim.ok ? `profit dupa comisionul Aave ${toNumber(sim.profit, asset.decimals)} ${asset.symbol}` : sim.reason ?? "esuata" },
-      { step: "Verificarea riscului", at: Date.now(), ok: risk.approved, detail: risk.approved ? `aprobata, scor ${risk.score}` : risk.reasons.join("; ") },
-      { step: "Expunere MEV", at: Date.now(), ok: true, detail: `${assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT).exposureUsd.toFixed(4)} $` },
+      { step: "Detectată", at: detectedAt, ok: true, detail: `diferență de ${percent(e.marginBps, 3)} după taxele DEX` },
+      { step: "Simulată prin contract", at: Date.now(), ok: sim.ok, detail: sim.ok ? `profit după comisionul Aave: ${human(toNumber(sim.profit, asset.decimals), 6, 0)} ${asset.symbol}` : sim.reason ?? "eșuată" },
+      { step: "Verificarea riscului", at: Date.now(), ok: risk.approved, detail: risk.approved ? `aprobată, scor ${risk.score}` : risk.reasons.join("; ") },
+      { step: "Expunere MEV", at: Date.now(), ok: true, detail: `cel mult ${dollars(assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT).exposureUsd)} din profit` },
     ] };
     const key = this.gapKey(e), signature = `${o.mode}|${o.status}|${risk.checks.filter((x) => !x.ok).map((x) => x.id).join()}`, before = this.known.get(key);
     const fresh = !before || before.signature !== signature || Math.abs(costs.netProfitUsd - before.netUsd) > 0.25 * Math.abs(before.netUsd) + 0.01;
@@ -235,9 +253,9 @@ export class Engine {
     this.known.set(key, { signature, netUsd: costs.netProfitUsd });
     this.bus.emit("opportunity", o);
     if (this.db.ok) await this.db.saveOpportunity(o, pathText(route), toNumber(q.premium, asset.decimals) * usd).catch((x) => logger.warn(errorText(x)));
-    const info = { net: `${costs.netProfitUsd.toFixed(4)} $`, suma: amountText, mod: this.mode, stare: o.status };
+    const info = { net: dollars(costs.netProfitUsd), suma: amountText, mod: this.mode, stare: o.status };
     if (costs.netProfitUsd >= s.highProfitUsd) this.bus.notify("HIGH_PROFIT_OPPORTUNITY", "info", `${pathText(route)}, bloc ${block}`, info); else if (costs.netProfitUsd > 0) this.bus.notify("OPPORTUNITY_DETECTED", "info", `${pathText(route)}, bloc ${block}`, info);
-    if (!risk.approved) this.metrics.inc("zyp_opportunities_total", "Oportunitati dupa rezultat", { status: "REJECTED", mode: this.mode });
+    if (!risk.approved) this.metrics.inc("zyp_opportunities_total", "Oportunități după rezultat", { status: "REJECTED", mode: this.mode });
     return { o, minProfit, fresh: true };
   }
 
@@ -261,8 +279,8 @@ export class Engine {
       const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, gasUsd = toNumber((q.gasUsed + CONTRACT_OVERHEAD + 30_000n) * price, 18) * eth;
       const curves = route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? legCurve(l, s) : null; }), impact = curves.every(Boolean) ? impactBps(curves.slice(1).reduce((c, m) => chain(c!, m!), curves[0])!, a) : null;
       const two = route.legs.length === 2, stable = route.asset.symbol !== "WETH", buy = two ? (stable ? a / outs[0] : outs[0] / final) : null, sell = two ? (stable ? final / outs[0] : outs[0] / a) : null;
-      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), net = gross - fee - gasUsd;
-      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
+      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), net = gross - fee - gasUsd - this.infrastructureUsd;
+      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, dexes: route.legs.map((l) => l.pool.label), buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, infrastructureUsd: this.infrastructureUsd, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
     });
     this.bus.emit("market"); await this.cache.put("market", this.marketRows(), 60);
   }
@@ -283,6 +301,7 @@ export class Engine {
     const tokens = (await this.multicall.read(assets.map((t) => ({ target: this.net.aave.dataProvider, data: "0xd2493b6c" + pad(t.address) })))).results.map((r) => addressAt(r));
     const balances = (await this.multicall.read(assets.map((t, i) => ({ target: t.address, data: "0x70a08231" + pad(tokens[i] ?? "0x0") })))).results;
     assets.forEach((t, i) => { if (tokens[i]) this.aaveLiquidity[t.symbol] = toNumber(word(balances[i], 0), t.decimals); });
+    for (const t of assets) { const have = this.aaveLiquidity[t.symbol], usd = this.oracle.usd(t.address); if (have !== undefined && usd !== null && have < this.maxLoan(t.symbol, usd)) this.bus.notify("LOW_LIQUIDITY", "warning", `Aave mai are doar ${human(have, 2)} ${t.symbol}, sub împrumutul maxim`); }
   }
 
   // ---------- sanatate si mostre ----------
@@ -290,12 +309,12 @@ export class Engine {
   private async health() {
     const [db, redis] = await Promise.all([this.db.ping(), this.cache.ping()]), scan = Date.now() - this.lastScanAt < 30_000 || Date.now() - this.startedAt < 60_000, rpc = this.provider.status().some((e) => e.ok);
     for (const [name, ok] of Object.entries({ PostgreSQL: db, Redis: redis, Scanner: scan, RPC: rpc })) {
-      this.metrics.set("zyp_service_up", "1 = serviciul functioneaza", ok ? 1 : 0, { service: name });
-      if (!ok && !this.down.has(name)) { this.down.add(name); this.bus.notify("SERVICE_DOWN", "critical", `${name} nu raspunde`); }
-      if (ok && this.down.delete(name)) this.bus.notify("SERVICE_RECOVERED", "info", `${name} functioneaza din nou`);
+      this.metrics.set("zyp_service_up", "1 = serviciul funcționează", ok ? 1 : 0, { service: name });
+      if (!ok && !this.down.has(name)) { this.down.add(name); this.bus.notify("SERVICE_DOWN", "critical", `${name} nu răspunde`); }
+      if (ok && this.down.delete(name)) this.bus.notify("SERVICE_RECOVERED", "info", `${name} funcționează din nou`);
     }
-    const gwei = Number(this.gas.lastPriceWei) / 1e9; this.metrics.set("zyp_gas_price_gwei", "Pretul gasului", gwei); this.metrics.set("zyp_pools", "Fonduri urmarite", this.pools.length); this.metrics.set("zyp_pending_transactions", "Tranzactii in asteptare", this.executor.pending);
-    if (gwei > this.settings.maxGasPriceGwei) this.bus.notify("GAS_TOO_EXPENSIVE", "warning", `Gasul costa ${gwei.toFixed(3)} gwei, peste limita de ${this.settings.maxGasPriceGwei}`);
+    const gwei = Number(this.gas.lastPriceWei) / 1e9; this.metrics.set("zyp_gas_price_gwei", "Prețul gasului", gwei); this.metrics.set("zyp_pools", "Fonduri urmărite", this.pools.length); this.metrics.set("zyp_pending_transactions", "Tranzacții în așteptare", this.executor.pending);
+    if (gwei > this.settings.maxGasPriceGwei) this.bus.notify("GAS_TOO_EXPENSIVE", "warning", `Gasul costă ${human(gwei, 3)} gwei, peste limita de ${human(this.settings.maxGasPriceGwei, 3, 0)}`);
     await this.cache.put("health", { at: Date.now(), db, redis, scan, rpc, mode: this.mode }, 60);
   }
   async sample() {
@@ -311,7 +330,7 @@ export class Engine {
     if (this.mode === "LIVE") { // in LIVE limitele pot fi doar inasprite; relaxarea cere oprirea modului LIVE
       const looser = (["maxLoanUsd", "maxSlippageBps", "maxPriceImpactBps", "maxDailyGasUsd", "maxDailyExposureUsd", "maxFailedTransactions", "maxGasPriceGwei", "maxOracleDeviationBps", "maxRiskScore"] as const).filter((k) => next[k] > this.settings[k]);
       if (next.minNetProfitUsd < this.settings.minNetProfitUsd) looser.push("minNetProfitUsd" as never);
-      if (looser.length) throw new Error(`In modul LIVE limitele pot fi doar inasprite: ${looser.join(", ")}`);
+      if (looser.length) throw new Error(`În modul LIVE limitele pot fi doar înăsprite: ${looser.join(", ")}`);
     }
     this.settings = next; this.analyzer.setHorizon(next.executionLatencyMs);
     if (this.db.ok) { await this.db.putSetting("settings", next, actor); await this.db.security(actor, "settings.update", true, patch); }
@@ -330,19 +349,19 @@ export class Engine {
     const c = await this.executor.refreshContract(), w = this.executor.wallet as Wallet | null, e = this.estimates[0];
     const done = (ok: boolean, detail: string) => (this.lastSimulation = { ok, at: Date.now(), detail });
     if (!c?.codeMatches || !w || !c.adapters.uniswap || !c.adapters.camelot) return done(false, "contractul sau portofelul nu este configurat");
-    if (!e) return done(false, "piata nu a fost citita inca");
+    if (!e) return done(false, "piața nu a fost citită încă");
     const { route } = e, usd = this.oracle.usd(route.asset.address) ?? 1, amount = fromNumber(100 / usd, route.asset.decimals), [q] = await this.lens.quote([{ route, amount }]);
-    if (!q.ok) return done(false, q.reason ?? "cotatia a esuat");
+    if (!q.ok) return done(false, q.reason ?? "cotația a eșuat");
     const request = buildRequest({ id: opportunityId(route, amount, Date.now()), route, amount, outs: q.outs, minProfit: c.limits[route.asset.symbol].minProfit, deadline: (await this.networkTime()) + 60, slippageBps: this.settings.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
-    try { await this.provider.send("eth_call", [{ from: w.address, to: c.address, data: this.lens.contract.encodeFunctionData("execute", [request]) }, "latest"]); return done(true, "arbitraj reusit in simulare"); }
-    catch (x) { const reason = this.lens.explain(revertData(x)); return done(/^InsufficientProfit/.test(reason), /^InsufficientProfit/.test(reason) ? "imprumutul si schimburile functioneaza; acum nu exista profit" : reason); }
+    try { await this.provider.send("eth_call", [{ from: w.address, to: c.address, data: this.lens.contract.encodeFunctionData("execute", [request]) }, "latest"]); return done(true, "arbitraj reușit în simulare"); }
+    catch (x) { const reason = this.lens.explain(revertData(x)); return done(/^InsufficientProfit/.test(reason), /^InsufficientProfit/.test(reason) ? "împrumutul și schimburile funcționează; acum nu există profit" : reason); }
   }
   async activateLive(phrase: string, actor: string): Promise<GateItem[]> {
     await this.finalSimulation();
     const items = await this.checklist(), bad = items.filter((i) => !i.ok), confirmed = phrase === CONFIRMATION_PHRASE;
     if (this.db.ok) await this.db.security(actor, "live.activate", !bad.length && confirmed, { picate: bad.map((b) => b.id), confirmed });
-    if (bad.length || !confirmed) { this.bus.notify("SECURITY_ALERT", "warning", `Activarea LIVE a fost refuzata: ${confirmed ? bad.map((b) => b.label).join("; ") : "fraza de confirmare gresita"}`); return items; }
+    if (bad.length || !confirmed) { this.bus.notify("SECURITY_ALERT", "warning", `Activarea LIVE a fost refuzată: ${confirmed ? bad.map((b) => b.label).join("; ") : "fraza de confirmare greșită"}`); return items; }
     this.executor.mode = "LIVE"; this.bus.notify("SECURITY_ALERT", "critical", "Modul LIVE a fost activat din dashboard"); return items;
   }
-  deactivateLive(actor: string) { this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continua in simulare"); }
+  deactivateLive(actor: string) { this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continuă în simulare"); }
 }

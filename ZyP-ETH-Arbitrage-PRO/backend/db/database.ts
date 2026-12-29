@@ -85,10 +85,10 @@ export class Database {
   }
   transactions(limit = 100) { return this.q("SELECT * FROM transactions ORDER BY submitted_at DESC LIMIT $1", [limit]); }
   pendingTransactions() { return this.q("SELECT * FROM transactions WHERE status='PENDING' ORDER BY nonce"); }
-  /** Cat s-a consumat azi (UTC) din bugete, pentru modul dat. */
-  async today(mode: string): Promise<{ gasUsd: number; exposureUsd: number }> {
-    const [r] = await this.q("SELECT coalesce(sum(gas_usd),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
-    return { gasUsd: Number(r.gas), exposureUsd: Number(r.exposure) };
+  /** Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile. */
+  async today(mode: string): Promise<{ gasUsd: number; exposureUsd: number; trades30: number }> {
+    const [r] = await this.q("SELECT coalesce(sum(gas_usd),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure, (SELECT count(*) FROM transactions WHERE mode=$1 AND status='SUCCESS' AND submitted_at > now() - interval '30 days') AS trades30 FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
+    return { gasUsd: Number(r.gas), exposureUsd: Number(r.exposure), trades30: Number(r.trades30) };
   }
 
   /** Numai LIVE conteaza ca realizat. Simularile sunt numarate separat, cu eticheta lor. */

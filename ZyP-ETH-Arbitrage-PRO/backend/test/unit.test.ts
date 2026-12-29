@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, describe, it } from "node:test";
+import { WebSocketServer } from "ws";
 import { Analyzer, type GapEvent } from "../ai-analyzer/analyzer.js";
 import { evaluate, LogisticModel, wilson } from "../ai-analyzer/model.js";
 import { loadEnv } from "../config/env.js";
@@ -15,6 +16,7 @@ import { minOut } from "../profit-engine/profit.js";
 import { CircuitBreaker } from "../risk-manager/breaker.js";
 import { assess, type RiskContext } from "../risk-manager/risk.js";
 import { FailoverProvider } from "../rpc/client.js";
+import { HeadStream } from "../rpc/heads.js";
 import { findRoutes, strategyOf } from "../scanner/routes.js";
 import { Bus } from "../shared/events.js";
 import type { AiAnalysis, CostBreakdown, Leg, Pool, PoolState, Token } from "../shared/types.js";
@@ -55,6 +57,10 @@ describe("Traseele", () => {
     const through = (r: (typeof all)[number]) => r.route.legs.some((l) => l.pool.id === "gol"), first = all.findIndex(through);
     assert.ok(all[first].marginBps > all[0].marginBps); assert.ok(all.slice(first).every(through), "dupa primul traseu prin fondul gol nu mai urmeaza niciunul adevarat");
   });
+  it("fondurile sub lichiditatea minima vin dupa cele prin care am avea voie sa executam", () => {
+    const flat = new Map([["u5", state(1_000, 1_550_000)], ["c3", state(300, 465_000, 0.0001)], ["mic", state(100, 155_060, 0.0001)]]), small = pool("mic", "CAMELOT_V2", WETH, USDC, 4_000), usd = (a: string) => (a === WETH.address ? 1550 : 1);
+    const all = findRoutes([pools[0], pools[2], small], flat, [WETH, USDC], 0.0005, 100, usd, 10_000), k = all.findIndex((r) => r.route.legs.some((l) => l.pool.id === "mic")); assert.equal(k, 4); assert.ok(all[k].marginBps > all[0].marginBps);
+  });
   it("un fond fara stare este ignorat", () => { const s = new Map(states); s.delete("c3"); assert.ok(!findRoutes(pools, s, [WETH], 0.0005).some((r) => r.route.legs.some((l) => l.pool.id === "c3"))); });
   it("sensul stabileste numele strategiei", () => { const l = (p: Pool): Leg => ({ pool: p, tokenIn: WETH, tokenOut: USDC }); assert.equal(strategyOf([l(pools[0]), l(pools[2])]), "DIRECT"); assert.equal(strategyOf([l(pools[2]), l(pools[0])]), "REVERSE"); });
   it("identificatorul depinde de traseu, suma si bloc", () => { const r = routes[0].route; assert.equal(opportunityId(r, 5n, 1), opportunityId(r, 5n, 1)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 5n, 2)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 6n, 1)); });
@@ -94,6 +100,23 @@ describe("AI Analyzer", () => {
 });
 function lcg(seed: number) { let s = seed; return () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296; }
 
+describe("Blocuri noi prin WebSocket", () => {
+  const node = (port = 0) => new Promise<WebSocketServer>((ok) => { const w: WebSocketServer = new WebSocketServer({ host: "127.0.0.1", port }, () => ok(w)); w.on("connection", (c) => c.on("message", (m) => { const q = JSON.parse(String(m)); assert.equal(q.method, "eth_subscribe"); assert.deepEqual(q.params, ["newHeads"]); c.send(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: "0xabc" })); })); });
+  const block = (w: WebSocketServer, n: number) => w.clients.forEach((c) => c.send(JSON.stringify({ jsonrpc: "2.0", method: "eth_subscription", params: { subscription: "0xabc", result: { number: "0x" + n.toString(16) } } })));
+  const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await sleep(20); assert.ok(f()); };
+  it("anunta fiecare bloc si se reconecteaza singur dupa o intrerupere", async () => {
+    let w = await node(); const port = (w.address() as AddressInfo).port, seen: number[] = [], h = new HeadStream(`ws://127.0.0.1:${port}`, (n) => seen.push(n), 50); h.start();
+    await until(() => h.connected); block(w, 41); block(w, 42); await until(() => seen.length === 2); assert.deepEqual(seen, [41, 42]);
+    w.clients.forEach((c) => c.terminate()); await new Promise((r) => w.close(r)); await until(() => !h.connected);
+    w = await node(port); await until(() => h.connected); block(w, 43); await until(() => seen.length === 3); assert.equal(h.blocks, 3);
+    h.stop(); await until(() => w.clients.size === 0); assert.equal(h.connected, false); await new Promise((r) => w.close(r));
+  });
+  it("o conexiune care tace este inchisa si reluata", async () => {
+    const w = await node(); let opened = 0; w.on("connection", () => opened++); const h = new HeadStream(`ws://127.0.0.1:${(w.address() as AddressInfo).port}`, () => {}, 20, 120); h.start();
+    await until(() => opened >= 2); h.stop(); await new Promise((r) => w.close(r));
+  });
+});
+
 describe("Risk Manager", () => {
   const costs = (o: Partial<CostBreakdown> = {}): CostBreakdown => ({ loanAmount: 1n, finalAmount: 2n, flashLoanFee: 0n, flashLoanFeeBps: 5, dexFeesUsd: 1, priceImpactBps: 10, slippageReserveUsd: 1, gasUnits: 1n, gasPriceWei: 20_000_000n, gasCostEth: 0, gasCostUsd: 0.02, infrastructureUsd: 0, mevExposureUsd: 0, grossProfitUsd: 5, netProfitUsd: 3, netProfitAsset: 1n, priceSource: "", ...o });
   const ai = (o: Partial<AiAnalysis> = {}): AiAnalysis => ({ classification: "", executionProbability: 0.9, probabilityInterval: null, method: "", samples: 100, recommendation: "", anomalies: [], volatilityBpsPerMin: 2, survivalMs: { median: 1, samples: 1 }, ...o });
@@ -125,12 +148,12 @@ describe("RPC Failure", () => {
     assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(bad.calls(), 1); const st = p.status(); assert.equal(st[0].ok, false); assert.equal(st[2].ok, true); p.destroy();
   });
   it("o tranzactie anulata de contract nu este tratata ca problema de server", async () => { const a = await fake(() => ({ body: { error: { code: 3, message: "execution reverted", data: "0x12345678" } } })), b = await fake(() => ({ body: { result: "0x1" } })), p = new FailoverProvider([a.url, b.url], 42161); await assert.rejects(p.send("eth_call", [{}, "latest"])); assert.equal(b.calls(), 0); p.destroy(); });
-  it("daca toate cad, spune asta in loc sa ramana agatat", async () => { const a = await fake(() => ({ status: 500, body: {} })), p = new FailoverProvider([a.url], 42161, 300); await assert.rejects(p.send("eth_blockNumber", []), /Toate serverele RPC au esuat/); p.destroy(); });
+  it("daca toate cad, spune asta in loc sa ramana agatat", async () => { const a = await fake(() => ({ status: 500, body: {} })), p = new FailoverProvider([a.url], 42161, 300); await assert.rejects(p.send("eth_blockNumber", []), /Toate serverele RPC au eșuat/); p.destroy(); });
   it("adresele cu chei nu apar in mesajele de eroare", () => assert.equal(errorText(new Error("nu raspunde https://rpc.example.com/v2/CHEIE-SECRETA acum")), "nu raspunde rpc.example.com acum"));
 });
 
 describe("Configurare si LIVE", () => {
-  it("LIVE nu se poate porni din variabile de mediu", () => { assert.throws(() => loadEnv({ EXECUTION_MODE: "LIVE" }), /LIVE nu se porneste/); assert.equal(loadEnv({}).EXECUTION_MODE, "SIMULATION"); assert.equal(loadEnv({}).LIVE_TRADING_ALLOWED, false); });
+  it("LIVE nu se poate porni din variabile de mediu", () => { assert.throws(() => loadEnv({ EXECUTION_MODE: "LIVE" }), /LIVE nu se pornește/); assert.equal(loadEnv({}).EXECUTION_MODE, "SIMULATION"); assert.equal(loadEnv({}).LIVE_TRADING_ALLOWED, false); });
   it("tokenul de administrator scurt este refuzat", () => assert.throws(() => loadEnv({ ADMIN_TOKEN: "scurt" }), /32/));
   it("lista de verificari este plina de refuzuri cat timp nimic nu este pregatit", () => {
     const items = liveChecklist({ env: loadEnv({}), net: loadNetwork("arbitrum", ""), settings: defaultSettings(), contract: null, wallet: null, addressChecks: null, lastSimulation: null, databaseOk: true, cacheOk: true, blocked: null });

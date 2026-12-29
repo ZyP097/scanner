@@ -33,9 +33,9 @@ export type Env = z.infer<typeof schema>;
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const clean = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const r = schema.safeParse(clean);
-  if (!r.success) throw new Error("Configurare gresita:\n" + r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n"));
+  if (!r.success) throw new Error("Configurare greșită:\n" + r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n"));
   const e = r.data;
-  if (e.ADMIN_TOKEN && e.ADMIN_TOKEN.length < 32) throw new Error("ADMIN_TOKEN trebuie sa aiba cel putin 32 de caractere");
-  if (e.EXECUTION_MODE === "LIVE") throw new Error("Modul LIVE nu se porneste din configurare. Porneste in SIMULATION si activeaza-l din dashboard, dupa verificari.");
+  if (e.ADMIN_TOKEN && e.ADMIN_TOKEN.length < 32) throw new Error("ADMIN_TOKEN trebuie să aibă cel puțin 32 de caractere");
+  if (e.EXECUTION_MODE === "LIVE") throw new Error("Modul LIVE nu se pornește din configurare. Pornește în SIMULATION și activează-l din dashboard, după verificări.");
   return e;
 }

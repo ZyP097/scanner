@@ -23,16 +23,16 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   app.setErrorHandler((err, _r, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: "Date invalide", issues: err.issues.map((i) => ({ field: i.path.join("."), message: i.message })) });
     const status = (err as any).statusCode ?? 500; if (status >= 500) logger.error(errorText(err));
-    return reply.code(status).send({ error: status >= 500 ? "Eroare interna" : errorText(err) });
+    return reply.code(status).send({ error: status >= 500 ? "Eroare internă" : errorText(err) });
   });
 
   const admin = async (r: FastifyRequest, reply: FastifyReply) => {
     const given = /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] ?? "", expected = e.env.ADMIN_TOKEN;
     if (expected && given && timingSafeEqual(digest(given), digest(expected))) return;
-    if (e.db.ok) void e.db.security(r.ip, `${r.method} ${r.url.split("?")[0]}`, false, { motiv: expected ? "token gresit" : "administrare dezactivata" }).catch(() => {});
-    return reply.code(expected ? 401 : 403).send({ error: expected ? "Token de administrator gresit" : "Administrarea este dezactivata: lipseste ADMIN_TOKEN pe server" });
+    if (e.db.ok) void e.db.security(r.ip, `${r.method} ${r.url.split("?")[0]}`, false, { motiv: expected ? "token greșit" : "administrare dezactivată" }).catch(() => {});
+    return reply.code(expected ? 401 : 403).send({ error: expected ? "Token de administrator greșit" : "Administrarea este dezactivată: lipsește ADMIN_TOKEN pe server" });
   };
-  const guarded = { preHandler: admin, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, needDb = () => { if (!e.db.ok) throw Object.assign(new Error("Baza de date nu raspunde"), { statusCode: 503 }); };
+  const guarded = { preHandler: admin, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, needDb = () => { if (!e.db.ok) throw Object.assign(new Error("Baza de date nu răspunde"), { statusCode: 503 }); };
   const page = z.object({ limit: z.coerce.number().int().min(1).max(500).default(100), before: z.coerce.number().int().optional() });
 
   app.get("/health", async (_r, reply) => { const ok = e.running && Date.now() - e.lastScanAt < 30_000; return reply.code(ok ? 200 : 503).send({ ok, database: e.db.ok, redis: e.cache.ok, mode: e.mode }); });
@@ -59,7 +59,7 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   // starea completa la fiecare 2 secunde, numai cat timp se uita cineva
   const clients = new Set<any>();
   app.get("/ws", { websocket: true }, (socket, r) => {
-    const origin = r.headers.origin; if (origin && !e.env.CORS_ORIGINS.includes(origin)) { socket.close(1008, "origine nepermisa"); return; }
+    const origin = r.headers.origin; if (origin && !e.env.CORS_ORIGINS.includes(origin)) { socket.close(1008, "origine nepermisă"); return; }
     if (clients.size >= 50) { socket.close(1013, "prea multe conexiuni"); return; }
     clients.add(socket); socket.on("close", () => clients.delete(socket)); socket.on("error", () => clients.delete(socket)); socket.send(frame());
   });

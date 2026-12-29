@@ -6,8 +6,8 @@ import { errorText, sleep } from "../shared/util.js";
 
 const logger = log("alerte");
 const TITLES: Record<string, string> = {
-  BOT_STARTED: "Bot pornit", BOT_STOPPED: "Bot oprit", OPPORTUNITY_DETECTED: "Oportunitate detectata", HIGH_PROFIT_OPPORTUNITY: "Oportunitate cu profit mare", TRADE_EXECUTED: "Tranzactie executata", TRADE_FAILED: "Tranzactie esuata",
-  FLASH_LOAN_REPAID: "Flash loan rambursat", LOW_LIQUIDITY: "Lichiditate scazuta", GAS_TOO_EXPENSIVE: "Gas prea scump", RPC_ERROR: "Eroare RPC", SECURITY_ALERT: "Alerta de securitate", EMERGENCY_STOP: "Oprire de urgenta", SERVICE_DOWN: "Serviciu indisponibil", SERVICE_RECOVERED: "Serviciu revenit",
+  BOT_STARTED: "Bot pornit", BOT_STOPPED: "Bot oprit", OPPORTUNITY_DETECTED: "Oportunitate detectată", HIGH_PROFIT_OPPORTUNITY: "Oportunitate cu profit mare", TRADE_EXECUTED: "Tranzacție executată", TRADE_FAILED: "Tranzacție eșuată",
+  FLASH_LOAN_REPAID: "Flash loan rambursat", LOW_LIQUIDITY: "Lichiditate scăzută", GAS_TOO_EXPENSIVE: "Gas prea scump", RPC_ERROR: "Eroare RPC", SECURITY_ALERT: "Alerta de securitate", EMERGENCY_STOP: "Oprire de urgență", SERVICE_DOWN: "Serviciu indisponibil", SERVICE_RECOVERED: "Serviciu revenit",
 };
 
 /** Notificari in dashboard (prin baza de date) si pe Telegram. Aceeasi alerta nu se repeta mai des de o data la 10 minute. */
@@ -47,7 +47,7 @@ export class Alerts {
       try {
         const r = await fetch(`${this.api}/bot${this.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: this.chat, text: Alerts.format(e), disable_web_page_preview: true }), signal: AbortSignal.timeout(10_000) });
         if (r.status === 429) { await sleep(5_000); continue; }
-        if (!r.ok) throw new Error(`Telegram a raspuns ${r.status}`);
+        if (!r.ok) throw new Error(`Telegram a răspuns ${r.status}`);
         this.telegram.lastOk = Date.now(); this.telegram.lastError = null;
       } catch (x) { this.telegram.lastError = errorText(x).replace(this.token ?? "\0", "[ascuns]"); logger.warn(`Telegram: ${this.telegram.lastError}`); }
       this.queue.shift(); await sleep(1_100); // limita Telegram: un mesaj pe secunda intr-o conversatie

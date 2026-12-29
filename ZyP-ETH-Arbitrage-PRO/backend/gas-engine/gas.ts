@@ -46,6 +46,6 @@ export class GasEngine {
   async estimate(to: string, data: string, executionGas: bigint): Promise<GasEstimate> {
     const [priceWei, l1Units] = await Promise.all([this.gasPrice(), this.l1Units(to, data)]);
     const units = executionGas + GasEngine.intrinsic(data) + l1Units;
-    return { units, l1Units, priceWei, costWei: units * priceWei, source: "baseFeePerGas si NodeInterface.gasEstimateL1Component" };
+    return { units, l1Units, priceWei, costWei: units * priceWei, source: "baseFeePerGas și NodeInterface.gasEstimateL1Component" };
   }
 }

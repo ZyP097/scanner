@@ -17,7 +17,7 @@ export function computeCosts(input: {
 }): CostBreakdown {
   const { route, amount, outs, premium, gas, states, oracle } = input, asset = route.asset, d = asset.decimals;
   const usd = oracle.usd(asset.address), eth = oracle.eth;
-  if (usd === null || eth === null) throw new Error(`Lipseste pretul Chainlink pentru ${usd === null ? asset.symbol : "ETH"}`);
+  if (usd === null || eth === null) throw new Error(`Lipsește prețul Chainlink pentru ${usd === null ? asset.symbol : "ETH"}`);
   const finalAmount = outs[outs.length - 1], gross = finalAmount - amount, afterLoan = gross - premium;
   let dexFeesUsd = 0, current = amount, slippageReserveUsd = 0;
   route.legs.forEach((l, i) => {

@@ -1,9 +1,9 @@
 import type { AiAnalysis, Pool, Route, RouteEstimate } from "../shared/types.js";
 import { MIN_WORTH_USD } from "../scanner/routes.js";
-import { median } from "../shared/util.js";
+import { human, median, percent } from "../shared/util.js";
 import { evaluate, LogisticModel, type Metrics, wilson } from "./model.js";
 
-export const FEATURES = ["log marja (bps)", "log lichiditate minima (USD)", "numar de schimburi", "trece prin Camelot V2", "trece prin Camelot V3", "trece prin Camelot V4", "volatilitate (bps/min)", "log suma optima (USD)"];
+export const FEATURES = ["log marja (bps)", "log lichiditate minimă (USD)", "număr de schimburi", "trece prin Camelot V2", "trece prin Camelot V3", "trece prin Camelot V4", "volatilitate (bps/min)", "log suma optimă (USD)"];
 
 /** O diferenta de pret observata pe piata: cand a aparut, cat a tinut si daca mai exista dupa timpul de executie. */
 export interface GapEvent { id: string; startedAt: number; routeId: string; dexes: string; features: number[]; marginBps: number; lifetimeMs: number | null; survived: boolean | null; horizonMs: number }
@@ -51,8 +51,8 @@ export class Analyzer {
     const h = this.history.get(pool.id) ?? { ratio: [], liquidity: [] }, out: string[] = [];
     this.history.set(pool.id, h);
     const odd = (list: number[], v: number) => { if (list.length < 60) return false; const m = median(list)!, mad = median(list.map((x) => Math.abs(x - m)))! || Math.abs(m) * 1e-3 || 1; return Math.abs(v - m) / (1.4826 * mad) > 8; };
-    if (deviationBps !== null) { if (odd(h.ratio, deviationBps) && Math.abs(deviationBps) > 50) out.push(`${pool.label} ${pool.token0.symbol}/${pool.token1.symbol}: pretul s-a departat brusc de Chainlink (${deviationBps.toFixed(0)} bps)`); h.ratio.push(deviationBps); }
-    if (h.liquidity.length >= 60 && virtualUsd < median(h.liquidity)! * 0.5) out.push(`${pool.label} ${pool.token0.symbol}/${pool.token1.symbol}: lichiditatea activa a scazut sub jumatate`);
+    if (deviationBps !== null) { if (odd(h.ratio, deviationBps) && Math.abs(deviationBps) > 50) out.push(`${pool.label} ${pool.token0.symbol}/${pool.token1.symbol}: prețul s-a depărtat brusc de Chainlink (${percent(deviationBps)})`); h.ratio.push(deviationBps); }
+    if (h.liquidity.length >= 60 && virtualUsd < median(h.liquidity)! * 0.5) out.push(`${pool.label} ${pool.token0.symbol}/${pool.token1.symbol}: lichiditatea activă a scăzut sub jumătate`);
     h.liquidity.push(virtualUsd);
     for (const l of [h.ratio, h.liquidity]) if (l.length > 300) l.shift();
     return out;
@@ -109,18 +109,18 @@ export class Analyzer {
   probability(route: Route, x: number[]): Pick<AiAnalysis, "executionProbability" | "probabilityInterval" | "method" | "samples"> {
     const all = this.closed.filter((g) => g.survived !== null && g.horizonMs === this.horizonMs), similar = all.filter((g) => g.dexes === Analyzer.dexes(route)), pool = similar.length >= MIN_FOR_RATE ? similar : all;
     const wins = pool.filter((g) => g.survived).length, interval = pool.length ? wilson(wins, pool.length) : null;
-    if (this.model && this.metrics) return { executionProbability: this.model.predict(x), probabilityInterval: interval, samples: all.length, method: `regresie logistica pe ${all.length} diferente observate; eroare Brier ${this.metrics.brier.toFixed(3)} pe date noi, fata de ${this.metrics.baselineBrier.toFixed(3)} pentru media simpla` };
-    if (pool.length >= MIN_FOR_RATE) return { executionProbability: wins / pool.length, probabilityInterval: interval, samples: pool.length, method: `frecventa observata: ${wins} din ${pool.length} diferente ${pool === similar ? "pe aceleasi DEX-uri" : "pe toate DEX-urile"} mai existau dupa ${this.horizonMs} ms` };
-    return { executionProbability: null, probabilityInterval: null, samples: pool.length, method: `date insuficiente: ${pool.length} observatii, minimum ${MIN_FOR_RATE}` };
+    if (this.model && this.metrics) return { executionProbability: this.model.predict(x), probabilityInterval: interval, samples: all.length, method: `regresie logistică pe ${all.length} diferențe observate; eroare Brier ${human(this.metrics.brier, 3)} pe date noi, față de ${human(this.metrics.baselineBrier, 3)} pentru media simplă` };
+    if (pool.length >= MIN_FOR_RATE) return { executionProbability: wins / pool.length, probabilityInterval: interval, samples: pool.length, method: `frecvența observată: ${wins} din ${pool.length} diferențe ${pool === similar ? "pe aceleași DEX-uri" : "pe toate DEX-urile"} mai existau după ${this.horizonMs} ms` };
+    return { executionProbability: null, probabilityInterval: null, samples: pool.length, method: `date insuficiente: ${pool.length} observații, minimum ${MIN_FOR_RATE}` };
   }
 
   analyze(input: { estimate: RouteEstimate; assetUsd: number; netProfitUsd: number; amountText: string; triedSizes: number; anomalies: string[] }): AiAnalysis {
     const { estimate, netProfitUsd } = input, x = this.features(estimate, input.assetUsd), p = this.probability(estimate.route, x);
     const lives = this.closed.filter((g) => g.dexes === Analyzer.dexes(estimate.route) && g.lifetimeMs !== null).map((g) => g.lifetimeMs!), med = median(lives);
-    const classification = input.anomalies.length ? "ANOMALIE DE PRET" : netProfitUsd <= 0 ? "SUB COST" : med !== null && lives.length >= MIN_FOR_RATE ? (med < this.horizonMs ? "PROFITABILA, DISPARE REPEDE" : "PROFITABILA, PERSISTENTA") : "PROFITABILA, DURATA NECUNOSCUTA";
-    const recommendation = input.anomalies.length ? "Nu executa: preturile se comporta neobisnuit." : netProfitUsd <= 0 ? "Nu executa: costurile depasesc castigul." :
-      p.executionProbability === null ? `Suma cu cel mai bun rezultat simulat: ${input.amountText} (din ${input.triedSizes} marimi). Sansa de executie nu se poate estima inca.` :
-      `Suma cu cel mai bun rezultat simulat: ${input.amountText} (din ${input.triedSizes} marimi). Sansa ca diferenta sa mai existe dupa ${this.horizonMs} ms: ${(p.executionProbability * 100).toFixed(0)}%.`;
+    const classification = input.anomalies.length ? "Anomalie de preț" : netProfitUsd <= 0 ? "Sub cost" : med !== null && lives.length >= MIN_FOR_RATE ? (med < this.horizonMs ? "Profitabilă, dispare repede" : "Profitabilă, persistentă") : "Profitabilă, durată necunoscută";
+    const recommendation = input.anomalies.length ? "Nu executa: prețurile se comportă neobișnuit." : netProfitUsd <= 0 ? "Nu executa: costurile depășesc câștigul." :
+      p.executionProbability === null ? `Suma cu cel mai bun rezultat simulat: ${input.amountText} (din ${input.triedSizes} mărimi). Șansa de execuție nu se poate estima încă.` :
+      `Suma cu cel mai bun rezultat simulat: ${input.amountText} (din ${input.triedSizes} mărimi). Șansa ca diferența să mai existe după ${this.horizonMs} ms: ${percent(p.executionProbability * 10_000, 0)}.`;
     return { classification, ...p, recommendation, anomalies: input.anomalies, volatilityBpsPerMin: this.volatility, survivalMs: { median: med, samples: lives.length } };
   }
 

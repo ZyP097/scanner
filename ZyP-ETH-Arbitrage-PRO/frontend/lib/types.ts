@@ -4,18 +4,18 @@ export interface Overview {
   addresses: { confirmed: number; total: number; bad: { name: string; detail: string }[] } | null; breaker: { open: boolean; reason: string | null; emergencyStop: boolean; failedInARow: number };
   scanner: { scans: number; changes: number; lastScanAt: number; scanMs: number; block: number | null; pools: number; activePools: number; routes: number; candidates: number; opportunities: number };
   aaveLiquidity: Record<string, number>; prices: { symbol: string; usd: number | null; updatedAt: number | null }[]; gas: { gwei: number };
-  rpc: { host: string; ok: boolean; latencyMs: number | null; requests: number; lastError: string | null }[]; sequencerEndpoint: { ok: boolean; detail: string } | null;
+  rpc: { host: string; ok: boolean; latencyMs: number | null; requests: number; lastError: string | null }[]; sequencerEndpoint: { ok: boolean; detail: string } | null; headStream: { connected: boolean; blocks: number; lastError: string | null } | null;
   contract: { address: string; codeMatches: boolean; paused: boolean | null } | null; anomalies: { pool: string; text: string }[];
 }
 export interface MarketRow {
-  routeId: string; pair: string; path: string; strategy: string; dexA: string; dexB: string; buyPrice: number | null; sellPrice: number | null; differenceBps: number; liquidityUsd: number; volumeUsd: number | null; amount: number; assetSymbol: string;
-  priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number; grossProfitUsd: number; netProfitUsd: number; netBps: number; riskScore: number | null; status: string; updatedAt: number;
+  routeId: string; pair: string; path: string; strategy: string; dexA: string; dexB: string; dexes: string[]; buyPrice: number | null; sellPrice: number | null; differenceBps: number; liquidityUsd: number; volumeUsd: number | null; amount: number; assetSymbol: string;
+  priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number; infrastructureUsd: number; grossProfitUsd: number; netProfitUsd: number; netBps: number; riskScore: number | null; status: string; updatedAt: number;
 }
 export interface Factor { name: string; points: number; detail: string }
 export interface Ai { classification: string; executionProbability: number | null; probabilityInterval: [number, number] | null; method: string; samples: number; recommendation: string; anomalies: string[]; volatilityBpsPerMin: number | null; survivalMs: { median: number | null; samples: number } }
 export interface Opportunity {
   id: string; detectedAt: number; blockNumber: number; mode: Mode; strategy: string; path: string; asset: string; amount: number; status: string; txHash: string | null;
-  costs: { grossProfitUsd: number; netProfitUsd: number; gasCostUsd: number; gasUnits: number; gasPriceGwei: number; flashLoanFee: number; dexFeesUsd: number; priceImpactBps: number; slippageReserveUsd: number; mevExposureUsd: number; priceSource: string };
+  costs: { grossProfitUsd: number; netProfitUsd: number; infrastructureUsd: number; gasCostUsd: number; gasUnits: number; gasPriceGwei: number; flashLoanFee: number; dexFeesUsd: number; priceImpactBps: number; slippageReserveUsd: number; mevExposureUsd: number; priceSource: string };
   legs: { label: string; tokenIn: string; tokenOut: string }[]; risk: { score: number; approved: boolean; reasons: string[]; factors: Factor[]; checks: { id: string; label: string; ok: boolean; value: string; limit: string }[] }; ai: Ai | null; timeline: { step: string; at: number; ok: boolean; detail: string }[];
 }
 export interface Transaction { hash: string; submittedAt: number; confirmedAt: number | null; mode: Mode; network: string; path: string; asset: string; amount: number; loanFee: number | null; gasUsed: number | null; gasPriceGwei: number | null; gasUsd: number | null; grossProfitUsd: number | null; netProfitUsd: number | null; status: string; blockNumber: number | null; balanceVerified: boolean | null; error: string | null; link: string | null }

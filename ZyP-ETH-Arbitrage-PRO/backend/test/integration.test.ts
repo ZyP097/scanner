@@ -85,7 +85,7 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
 
   it("oprirea de urgenta blocheaza executia, dar scanarea continua", async () => {
     const auth = { authorization: `Bearer ${ADMIN}` }, count = (await transactions()).length; await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); const scans = engine.scans;
-    await trade(T().USDC.address, T().WETH.address, parseUnits("7000", 6)); await until("oportunitate respinsa", async () => (await db.opportunities(5)).find((o) => o.status === "REJECTED" && o.reasons.some((x: string) => /urgenta/i.test(x)))); assert.equal((await transactions()).length, count); assert.ok(engine.scans > scans);
+    await trade(T().USDC.address, T().WETH.address, parseUnits("7000", 6)); await until("oportunitate respinsa", async () => (await db.opportunities(5)).find((o) => o.status === "REJECTED" && o.risk.checks.some((x: any) => x.id === "emergency" && !x.ok))); assert.equal((await transactions()).length, count); assert.ok(engine.scans > scans);
     assert.equal((await db.getSetting<any>("breaker")).emergencyStop, true); await api.inject({ method: "POST", url: "/api/resume", headers: auth }); await until("executia reia", async () => (await transactions()).filter((t) => t.status === "SUCCESS").length > count); // diferenta era inca acolo
   });
 
@@ -107,6 +107,13 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
     } finally { await rpc.send("evm_setAutomine", [true]); }
     const tx = await until("tranzactia anulata", async () => (await transactions()).find((t) => t.status === "REVERTED")); assert.ok(tx.net_profit_usd < 0 && Math.abs(tx.net_profit_usd + tx.gas_usd) < 1e-12); assert.ok(tx.gas_usd < 0.1);
     assert.equal(await erc20(T().WETH.address).balanceOf(world.treasury), treasury); assert.equal(await erc20(T().USDC.address).balanceOf(world.treasury), usdc); assert.equal(engine.breaker.failedInARow, 1); assert.ok((await db.events(20)).some((e) => e.type === "TRADE_FAILED" && e.data.hash === tx.hash));
+  });
+
+  it("un raspuns cu eroare la trimitere nu este crezut pe cuvant: hotaraste receipt-ul", async () => {
+    const p = engine.provider as any, send = p.send, wins = async () => (await transactions()).filter((t) => t.status === "SUCCESS").length, before = await wins(); let failed = 0;
+    p.send = async function (m: string, a: unknown[]) { const r = await send.call(this, m, a); if (m === "eth_sendRawTransaction") { failed++; throw new Error("timeout"); } return r; };
+    try { await trade(T().WETH.address, T().USDC.address, parseEther("3")); await until("confirmata desi serverul a raspuns cu eroare", async () => (await wins()) > before); } finally { p.send = send; }
+    assert.ok(failed >= 1); assert.equal((await transactions()).filter((t) => t.status === "PENDING").length, 0); const [t] = await transactions(), [o] = (await db.opportunities(50)).filter((x) => x.id === t.opportunity_id); assert.equal(t.balance_verified, true); assert.equal(o.status, "CONFIRMED"); assert.ok(o.timeline.some((s: any) => !s.ok && /timeout/.test(s.detail)));
   });
 
   it("dupa repornire pastreaza istoricul, setarile si datele analizatorului", async () => {

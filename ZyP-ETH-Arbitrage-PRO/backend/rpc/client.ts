@@ -65,7 +65,7 @@ export class FailoverProvider extends JsonRpcApiProvider {
       }
       await sleep(250);
     }
-    return { id: payload.id, error: { code: -32000, message: `Toate serverele RPC au esuat: ${last}` } };
+    return { id: payload.id, error: { code: -32000, message: `Toate serverele RPC au eșuat: ${last}` } };
   }
 
   /** eth_call cu cod imprumutat (state override), pe un bloc ales. */
@@ -73,4 +73,4 @@ export class FailoverProvider extends JsonRpcApiProvider {
     return this.send("eth_call", [tx, block, overrides]);
   }
 }
-const hostOf = (u: string) => { try { return new URL(u).host; } catch { return "adresa gresita"; } };
+const hostOf = (u: string) => { try { return new URL(u).host; } catch { return "adresă greșită"; } };

@@ -1,5 +1,5 @@
 "use client";
-import { BaselineSeries, createChart, HistogramSeries, type IChartApi, LineSeries, LineStyle, type UTCTimestamp } from "lightweight-charts";
+import { type AutoscaleInfo, BaselineSeries, createChart, HistogramSeries, type IChartApi, LineSeries, LineStyle, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { stamp } from "@/lib/format";
 import { Empty } from "./ui";
@@ -22,6 +22,7 @@ export function Chart({ title, note, points, kind, format, empty, height = 220 }
     chart.current = c;
     const s = kind === "zero" ? c.addSeries(BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: C.gain, topFillColor1: "rgba(34,197,94,.16)", topFillColor2: "rgba(34,197,94,.04)", bottomLineColor: C.loss, bottomFillColor1: "rgba(239,68,68,.04)", bottomFillColor2: "rgba(239,68,68,.16)", lineWidth: 2, priceLineVisible: false, lastValueVisible: false })
       : kind === "bars" ? c.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, base: 0 }) : c.addSeries(LineSeries, { color: C.line, lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+    if (kind !== "line") s.applyOptions({ autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => { const r = original(); if (r?.priceRange) r.priceRange = { minValue: Math.min(0, r.priceRange.minValue), maxValue: Math.max(0, r.priceRange.maxValue) }; return r; } }); // pragul de zero se vede mereu
     s.setData(kind === "bars" ? data.map((d) => ({ ...d, color: d.value >= 0 ? C.gain : C.loss })) : data);
     if (kind === "zero") s.createPriceLine({ price: 0, color: "#ffffff", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "prag 0" });
     c.timeScale().fitContent();

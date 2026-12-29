@@ -86,8 +86,8 @@ export interface Opportunity {
 }
 
 export interface MarketRow {
-  routeId: string; pair: string; path: string; strategy: Strategy; dexA: string; dexB: string;
+  routeId: string; pair: string; path: string; strategy: Strategy; dexA: string; dexB: string; dexes: string[];
   buyPrice: number | null; sellPrice: number | null; differenceBps: number; liquidityUsd: number; volumeUsd: number | null;
-  amount: number; assetSymbol: string; priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number;
+  amount: number; assetSymbol: string; priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number; infrastructureUsd: number;
   grossProfitUsd: number; netProfitUsd: number; netBps: number; exact: boolean; riskScore: number | null; status: string; updatedAt: number;
 }

@@ -36,7 +36,7 @@ await (await dex.camV2.setFactory(empty.target)).wait(); await (await dex.camV4.
 
 const token = (c: any, decimals: number, feed: any, description: string) => ({ address: c.target as string, decimals, feed: feed.target as string, feedDescription: description, heartbeat: 90_000 });
 const net: NetworkConfig = {
-  name: "Retea locala de proba", chainId: 42161, explorer: "http://localhost", nativeSymbol: "ETH", sequencerEndpoint: "http://127.0.0.1:1", multicall3: MULTICALL,
+  name: "Rețea locală de probă", chainId: 42161, explorer: "http://localhost", nativeSymbol: "ETH", sequencerEndpoint: "http://127.0.0.1:1", multicall3: MULTICALL,
   aave: { addressesProvider: provider.target as string, pool: pool.target as string, dataProvider: dataProvider.target as string }, chainlink: { sequencerUptimeFeed: sequencer.target as string },
   uniswapV3: { factory: dex.uniFactory.target, router: dex.uniRouter.target, feeTiers: [100, 500, 3000, 10000] },
   camelot: { v2: { factory: empty.target as string, router: dex.camV2.target as string }, v3: { factory: dex.algFactory.target, router: dex.camRouter.target }, v4: { factory: empty.target as string, router: dex.camV4.target as string } },
