@@ -585,10 +585,10 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),want=Number(c.net)/1e18*.25; // credem ca el a luat-o daca a scos macar un sfert din ce vedeam noi
     const some=[...all].sort((a,b)=>b.pools.size-a.pools.size).slice(0,14).sort((a,b)=>a.n-b.n||a.i-b.i),rcs=await Promise.all(some.map(t=>rpc("eth_getTransactionReceipt",[t.h],true)));
     for(let k=0;k<some.length;k++){
-      const t=some[k],rc=rcs[k],who=[...new Set([rc.from,rc.to].filter(Boolean).map(a=>a.toLowerCase().slice(2)))],g=flows(rc,who);if(!g||(g.out<want&&!g.odd))continue;
+      const t=some[k],rc=rcs[k],who=[...new Set([rc.from,rc.to].filter(Boolean).map(a=>a.toLowerCase().slice(2)))],g=flows(rc,who);if(!g||(g.out<want&&!g.odd)||g.out>want*24)continue; // mult peste ce vedeam noi = un schimb obisnuit, nu ocazia noastra
       const bal=await Promise.all(who.flatMap(a=>[t.n-1,t.n].map(b=>rpc("eth_getBalance",["0x"+a,h(b)],true))));let d=0;
       for(let q=0;q<bal.length;q+=2)d+=Number(BigInt(bal[q+1])-BigInt(bal[q]))/1e18;
-      const kept=g.tok+g.wrap+d,fee=Number(BigInt(rc.effectiveGasPrice)*BigInt(rc.gasUsed)+BigInt(rc.l1Fee||0))/1e18;if(Math.max(kept,g.odd?-1:g.out)<want)continue;
+      const kept=g.tok+g.wrap+d,fee=Number(BigInt(rc.effectiveGasPrice)*BigInt(rc.gasUsed)+BigInt(rc.l1Fee||0))/1e18;if(Math.max(kept,g.odd?-1:g.out)<want||kept>want*24)continue;
       return{bot:true,ms:(t.n-n)*C.block,kept,paid:g.odd?null:Math.max(fee,g.out-kept),fee,pos:t.i,tx:t.h};
     }
     return{bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
