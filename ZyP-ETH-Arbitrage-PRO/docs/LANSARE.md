@@ -12,6 +12,16 @@ Fă întâi o lună de simulare pe serverul tău și uită-te în pagina **Profi
 
 Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns înaintea ta.
 
+## Cât costă
+
+| Ce | Cost |
+| --- | --- |
+| Publicarea celor trei contracte | 0,00012 ETH, circa 0,18 $ (5,9 milioane de gas la 0,02 gwei, estimat de rețea pe 29 decembrie 2026) |
+| Configurarea, 16 pași | sub 0,10 $ |
+| Serverul și un furnizor RPC cu WebSocket | plata lunară a fiecăruia; se trece în `INFRASTRUCTURE_USD_PER_MONTH` |
+| Auditul extern | de departe cea mai mare cheltuială; de obicei mii de dolari |
+| O tranzacție anulată fiindcă alt bot a fost mai rapid | circa 0,03 $ |
+
 ## Ordinea
 
 1. **Audit extern.** Un auditor independent verifică exact codul care se publică. Raportul și `codehash`-ul contractului auditat intră în `AUDIT_REPORT_URL` și `AUDIT_CODEHASH`. Fără ele LIVE nu pornește.

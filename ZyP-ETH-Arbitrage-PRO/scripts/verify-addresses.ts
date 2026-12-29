@@ -13,7 +13,8 @@ mkdirSync(new URL("../docs/", import.meta.url), { recursive: true });
 writeFileSync(new URL("../docs/ADRESE.md", import.meta.url), `# Adresele folosite pe Arbitrum One
 
 Generat automat de \`scripts/verify-addresses.ts\` la blocul ${block!.number}, ${new Date(block!.timestamp * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC.
-Fiecare adresă vine din documentația oficială și este confirmată pe rețea: contractele se recunosc reciproc.
+Fiecare adresă se găsește în documentația oficială a protocolului și este confirmată pe rețea: contractele se recunosc reciproc.
+Tokenurile sunt cele din agenda oficială Aave; adresele de preț sunt cele de pe data.chain.link.
 
 Surse oficiale: ${Object.entries(arbitrum.sources).map(([k, v]) => `[${k}](${v})`).join(", ")}.
 

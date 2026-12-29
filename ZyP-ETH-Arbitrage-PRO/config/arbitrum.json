@@ -41,6 +41,6 @@
     "uniswap": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments",
     "camelot": "https://docs.camelot.exchange/contracts/arbitrum/one-mainnet/",
     "chainlinkSequencer": "https://docs.chain.link/data-feeds/l2-sequencer-feeds",
-    "chainlinkFeeds": "https://docs.chain.link/data-feeds/price-feeds/addresses?network=arbitrum"
+    "chainlinkFeeds": "https://data.chain.link/feeds/arbitrum/mainnet/eth-usd"
   }
 }

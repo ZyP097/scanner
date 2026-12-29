@@ -1,7 +1,7 @@
 {
   "contractHash": "0xd442a566519ace8d89b6493006884a830a16b28b260281610a6e48800374e990",
-  "at": "2026-12-29T14:23:49.555Z",
-  "commit": null,
+  "at": "2026-12-29T14:45:54.535Z",
+  "commit": "09d2dddd7b3a7d2b6e476d19ddf61b9f1056e97a",
   "suites": {
     "unit": {
       "passed": 62,
@@ -13,6 +13,10 @@
     },
     "security": {
       "passed": 15,
+      "failed": 0
+    },
+    "fork": {
+      "passed": 7,
       "failed": 0
     }
   }
