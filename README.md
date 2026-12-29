@@ -1,5 +1,7 @@
-# Scanner arbitraj ETH
+# Scanner arbitraj
 
-Compara preturi pe Uniswap V2/V3, SushiSwap si PancakeSwap V3. Doar simulare, nu trimite tranzactii.
+Compara preturi pe Ethereum, Arbitrum si Base. Doar simulare: nu are chei si nu trimite tranzactii.
 
 https://zyp097.github.io/scanner/
+
+Agentul (agent.mjs) ruleaza o data pe ora prin GitHub Actions si scrie rezultatele pe ramura data. Oprire: Actions > Agent > Disable workflow.
