@@ -2,7 +2,7 @@
 // Nu are chei, nu semneaza si nu trimite tranzactii. Folosit de pagina (index.html) si de agent (agent.mjs).
 import {SIM} from "./sim.js";
 const low=s=>s.toLowerCase().replace(/^0x/,"");
-const MC="ca11bde05977b3631167028862be2a173976ca11",SIMADDR="0x51b51b51b51b51b51b51b51b51b51b51b51b51b5",ZERO="0".repeat(40);
+const MC="ca11bde05977b3631167028862be2a173976ca11",SIMADDR="0x51b51b51b51b51b51b51b51b51b51b51b51b51b5",USER="0x7d3a1c5e92b04f68d1e7a3c4b5f60829d4e1c7a6",ZERO="0".repeat(40);
 // tipuri de fonduri
 const v2=(name,f,fee=3000)=>({t:"v2",name,f:low(f),vars:[{k:fee}]});
 const v3=(name,f,fees=[100,500,3000,10000])=>({t:"v3",name,f:low(f),vars:fees.map(k=>({k}))});
@@ -146,7 +146,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       try{
         if(Number(await send("eth_chainId",[],u,5000))!==C.id)throw 0; // deschide si conexiunea
         const t=performance.now();s.n=Number(await send("eth_blockNumber",[],u,5000));s.ms=Math.round(performance.now()-t);
-        s.sim=(await send("eth_call",[{to:SIMADDR,data:simData([])},"latest",simState()],u,5000).catch(()=>"")).length>=130;
+        s.sim=(await send("eth_call",[{from:USER,to:SIMADDR,data:simData([])},"latest",simState()],u,5000).catch(()=>"")).length>=130;
       }catch{}
       return s;
     }));
@@ -387,7 +387,9 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   }
 
   // ---------- simulare ----------
-  const simState=()=>({[SIMADDR]:{code:"0x"+SIM,balance:"0x"+(10n**27n).toString(16)}});
+  const simState=()=>({[SIMADDR]:{code:"0x"+SIM,balance:"0x"+(10n**27n).toString(16)},[USER]:{balance:"0x"+(10n**27n).toString(16)}});
+  // expeditor obisnuit si pret real al gasului: unele tokenuri se poarta frumos doar cand vad ca sunt simulate
+  const simCall=data=>({from:USER,to:SIMADDR,data,...(G.price>0n?{gasPrice:"0x"+G.price.toString(16)}:{})});
   function simData(list){
     const w=[list.reduce((n,o)=>n+o.xs.length,0)];
     for(const {c,xs} of list){
@@ -400,10 +402,10 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   // ruleaza schimburile reale (transferuri, callback-uri, taxe) intr-un eth_call; noteaza cea mai buna suma din xs
   G.simulate=async(list,tag=G.tag,own=false,chunk=2)=>{
     const one=async l=>{
-      const h=(await rpc("eth_call",[{to:SIMADDR,data:simData(l)},tag,simState()],own)).slice(130);let o=0;
+      const h=(await rpc("eth_call",[simCall(simData(l)),tag,simState()],own)).slice(130);let o=0;
       if(!h)throw Error("serverul nu permite simularea");
       for(const {c,xs} of l){
-        const unit=c.pre?10**c.legs[0].p.x.dec*mid(c.legs[0].p.x)/1e18:0;let best=null; // unitati din tokenul de pornire pentru 1 wei
+        const l0=c.legs[0],t0=l0&&(l0.back?l0.p.y:l0.p.x),unit=c.pre?10**t0.dec*mid(t0)/1e18:0;let best=null; // unitati din tokenul de pornire pentru 1 wei
         for(const x of xs){
           const [out,g,start,...mids]=Array.from({length:6},()=>word(h,o++));if(!out)continue;
           learn(c.legs,start,mids);

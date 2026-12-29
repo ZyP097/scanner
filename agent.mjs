@@ -5,7 +5,7 @@ import fs from "node:fs";
 import {fork} from "node:child_process";
 import {CHAINS,createEngine,pathText,host} from "./engine.js";
 import {NETS} from "./nets.js";
-const VERSION=5,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in variatia gasului
+const VERSION=6,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in variatia gasului
   wait=ms=>new Promise(f=>setTimeout(f,ms)),eth=v=>Number(v)/1e18,log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return d}};
 
@@ -39,6 +39,7 @@ async function child({key,list,px,rpcs,minutes,self}){
           s.plus++;s.all+=eth(c.net);const hh=s.hours[new Date(r.at).getUTCHours()]??=[0,0];hh[0]++;hh[1]+=eth(c.net);
           const f={at:r.at,chain:key,n:r.n,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};if(first)f.old=true;finds.push(f); // old: era deja acolo cand am inceput
           tracks.push(G.track(c,r.at).then(async v=>{
+            if(v.ms>=C.hold||f.net*s.usd>=.2)f.legs=c.legs.map(({p,back})=>({p:p.id||p.a,t:p.t,x:p.x.t,y:p.y.t,back,X:p.X,Y:p.Y,h:p.hooks})); // pentru verificare
             f.ms=v.ms;f.after=v.after===null?null:eth(v.after);const at=t=>eth(v.at[t]??0n);
             if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}
             if(v.ms>=3000){s.h3++;s.s3+=at(3000);f.at3=at(3000)}

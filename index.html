@@ -88,8 +88,8 @@ details div{font-size:14px}.w,#log div,.f{padding:14px 0;border-top:1px solid va
 <p>Un câștig pe hârtie nu înseamnă câștig sigur: alți boți pot lua ocazia înaintea ta.</p></section>
 </main>
 <script type="module">
-import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=15";
-import {NETS} from "./nets.js?v=15";
+import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=16";
+import {NETS} from "./nets.js?v=16";
 const $=i=>document.getElementById(i),DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
 const INFO={...NETS,eth:{main:true,name:"Ethereum"}};
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
