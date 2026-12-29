@@ -79,7 +79,7 @@ async function crawl(key,max=60){
         const a=hex(p.pairAddress),q=[p.baseToken,p.quoteToken],liq=p.liquidity?.usd||0,vol=p.volume?.h24||0;if(!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(a)||liq<2000)continue;
         pools.set(a,{a,n:p.dexId.replace(/^0x.*/,"DEX")+(p.labels?.length?" "+p.labels[0]:""),liq});
         for(const x of q){const h=hex(x.address);if(!/^[0-9a-f]{40}$/.test(h))continue;const o=toks.get(h)||{h,s:x.symbol,liq:0,v:0};o.liq+=liq;o.v+=vol;toks.set(h,o)}
-        if((hex(q[0].address)===w||hex(q[0].address)===ZERO)&&Number(p.priceUsd))px=Number(p.priceUsd);
+        const nat=h=>h===w||h===ZERO;if(nat(hex(q[0].address))&&Number(p.priceUsd))px=Number(p.priceUsd);else if(!px&&nat(hex(q[1].address))&&Number(p.priceUsd)&&Number(p.priceNative))px=Number(p.priceUsd)/Number(p.priceNative);
       }
       break;
     }catch(e){err++;await wait(/429/.test(e.message)?8000:1000)}}
