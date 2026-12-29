@@ -115,6 +115,7 @@ export class Engine {
   }
   async stop() {
     this.stopping = true; this.running = false; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
+    for (let i = 0; i < 240 && this.executor.pending > 0; i++) await sleep(250); // o tranzactie trimisa isi primeste rezultatul; altfel il cautam la pornire
     this.bus.notify("BOT_STOPPED", "info", `Bot oprit după ${this.scans} scanări`);
     await sleep(300);
   }
