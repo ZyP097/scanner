@@ -1,0 +1,32 @@
+groups:
+  - name: zyp
+    rules:
+      - alert: MotorOprit
+        expr: up{job="zyp"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "Motorul ZyP nu raspunde de un minut" }
+      - alert: ScanareBlocata
+        expr: rate(zyp_scans_total[5m]) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "Motorul raspunde, dar nu mai citeste piata" }
+      - alert: ServiciuCazut
+        expr: zyp_service_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.service }} nu raspunde" }
+      - alert: ExecutieOprita
+        expr: zyp_execution_blocked == 1
+        labels: { severity: critical }
+        annotations: { summary: "Executia a fost oprita de siguranta automata sau de administrator" }
+      - alert: MulteEroriRPC
+        expr: sum by (host) (rate(zyp_rpc_errors_total[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Serverul RPC {{ $labels.host }} da peste o eroare pe secunda" }
+      - alert: GasScump
+        expr: zyp_gas_price_gwei > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Gasul pe Arbitrum costa {{ $value }} gwei" }

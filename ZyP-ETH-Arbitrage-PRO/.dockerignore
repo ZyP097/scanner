@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.next
+**/out
+artifacts
+cache
+coverage
+types
+deployments
+backups
+.git
+.env
+.env.*
+!.env.example
+**/*.log

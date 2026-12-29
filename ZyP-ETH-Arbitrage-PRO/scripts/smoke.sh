@@ -1,0 +1,21 @@
+#!/bin/bash
+# Verifica un server pornit cu docker compose: dashboard, motor, drepturi, baza de date, monitorizare, copie de siguranta si refacere.
+set -euo pipefail
+URL=${1:-http://127.0.0.1:8080}; ok() { echo "OK  $1"; }; fail() { echo "RAU $1"; exit 1; }
+curl -fsS "$URL/" | grep -q "ZyP" && ok "dashboardul se incarca" || fail "dashboardul nu se incarca"
+for i in $(seq 40); do curl -fsS "$URL/health" 2>/dev/null | grep -q '"ok":true' && break; sleep 3; done
+H=$(curl -fsS "$URL/health") && echo "$H" | grep -q '"database":true' && echo "$H" | grep -q '"redis":true' && ok "motorul citeste piata, cu PostgreSQL si Redis: $H" || fail "motorul nu este sanatos: $H"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/metrics")" = 404 ] && ok "metricile nu se vad din afara" || fail "metricile se vad din afara"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/emergency-stop")" = 401 ] && ok "administrarea cere token" || fail "administrarea nu cere token"
+T=$(grep '^ADMIN_TOKEN=' .env | cut -d= -f2); C() { curl -fsS -X "$1" -H "authorization: Bearer $T" "$URL$2"; }
+C POST /api/emergency-stop | grep -q '"emergencyStop":true' && C POST /api/resume | grep -q '"emergencyStop":false' && ok "oprirea de urgenta si repornirea functioneaza" || fail "oprirea de urgenta"
+R=$(curl -s -X POST -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"phrase":"ACTIVEZ LIVE PE ARBITRUM ONE"}' "$URL/api/live/activate"); echo "$R" | grep -q '"mode":"SIMULATION"' && ok "LIVE este refuzat fara audit si fara contract" || fail "LIVE nu a fost refuzat: $R"
+if [ -n "$(docker compose --profile monitorizare ps -q prometheus 2>/dev/null)" ]; then
+  P=""; for i in $(seq 30); do P=$(docker compose exec -T proxy wget -qO- 'http://prometheus:9090/api/v1/query?query=zyp_scans_total' 2>/dev/null || true); echo "$P" | grep -q '"value"' && break; sleep 3; done
+  echo "$P" | grep -q '"value"' && ok "Prometheus citeste metricile motorului" || fail "Prometheus nu citeste motorul: $P"
+else echo "    Prometheus nu este pornit (docker compose --profile monitorizare up -d)"; fi
+docker compose exec -T backup sh /scripts/backup.sh && F=$(docker compose exec -T backup sh -c 'ls -t /backups/*.dump | head -1' | tr -d '\r') && ok "copie de siguranta: $F" || fail "copia de siguranta"
+BEFORE=$(docker compose exec -T postgres psql -U zyp -tAc 'select count(*) from system_events'); docker compose stop backend > /dev/null 2>&1
+docker compose exec -T postgres psql -U zyp -qc 'truncate system_events'; docker compose exec -T backup sh /scripts/restore.sh "$F" > /dev/null
+AFTER=$(docker compose exec -T postgres psql -U zyp -tAc 'select count(*) from system_events'); [ "$AFTER" -gt 0 ] && ok "refacere din copie: $AFTER evenimente la loc (erau $BEFORE)" || fail "refacerea nu a adus datele inapoi"
+docker compose start backend > /dev/null 2>&1; for i in $(seq 40); do curl -fsS "$URL/health" 2>/dev/null | grep -q '"ok":true' && break; sleep 3; done; curl -fsS "$URL/health" | grep -q '"ok":true' && ok "motorul porneste dupa refacere" || fail "motorul nu porneste dupa refacere"

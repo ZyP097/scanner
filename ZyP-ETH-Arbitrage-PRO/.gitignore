@@ -1,0 +1,17 @@
+node_modules/
+/artifacts/
+/cache/
+/coverage/
+/types/
+dist/
+.next/
+out/
+.env
+.env.*
+!.env.example
+*.log
+backups/
+deployments/local*.json
+next-env.d.ts
+*.tsbuildinfo
+infrastructure/docker/caddy/acces.caddy

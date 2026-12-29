@@ -1,0 +1,5 @@
+# Copiaza acest fisier in acces.caddy ca sa ceri parola pentru tot site-ul.
+# Codul parolei: docker run --rm caddy:2-alpine caddy hash-password --plaintext 'parola-ta'
+basic_auth {
+	zyp PUNE_AICI_CODUL_PAROLEI
+}

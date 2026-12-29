@@ -1,0 +1,88 @@
+# ZyP ETH Arbitrage PRO: motor, dashboard, baze de date, copii de siguranta si, optional, monitorizare.
+#   cp .env.example .env   si completeaza parolele
+#   docker compose up -d
+#   docker compose --profile monitorizare up -d     adauga Prometheus si Grafana
+name: zyp
+x-sigur: &sigur
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment: { POSTGRES_USER: zyp, POSTGRES_DB: zyp, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?completeaza POSTGRES_PASSWORD in .env}" }
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [intern]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U zyp"], interval: 5s, timeout: 3s, retries: 20 }
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?completeaza REDIS_PASSWORD in .env}"]
+    environment: { REDISCLI_AUTH: "${REDIS_PASSWORD}" }
+    volumes: [redis:/data]
+    networks: [intern]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 20 }
+  backend:
+    <<: *sigur
+    build: { context: ., dockerfile: infrastructure/docker/backend.Dockerfile }
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: "postgres://zyp:${POSTGRES_PASSWORD}@postgres:5432/zyp"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379"
+      API_HOST: 0.0.0.0
+      API_PORT: "4000"
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+    networks: [intern, extern]
+    stop_grace_period: 90s # lasa o tranzactie trimisa sa isi primeasca rezultatul
+  frontend:
+    <<: *sigur
+    build: { context: ., dockerfile: infrastructure/docker/frontend.Dockerfile }
+    tmpfs: [/tmp, /app/frontend/.next/cache]
+    networks: [intern]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:-:8080}" }
+    ports: ["${DASHBOARD_BIND:-127.0.0.1:8080}:8080"]
+    volumes: [./infrastructure/docker/caddy:/etc/caddy:ro, caddy:/data]
+    depends_on: { backend: { condition: service_healthy }, frontend: { condition: service_healthy } }
+    networks: [intern, extern]
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment: { PGHOST: postgres, PGUSER: zyp, PGDATABASE: zyp, PGPASSWORD: "${POSTGRES_PASSWORD}", KEEP_DAYS: "${BACKUP_KEEP_DAYS:-14}" }
+    entrypoint: ["/bin/sh", "-c", "while true; do sh /scripts/backup.sh || echo 'copia de siguranta a esuat'; sleep 86400; done"]
+    volumes: [./infrastructure/database:/scripts:ro, ./backups:/backups]
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [intern]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitorizare]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes: [./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro, ./infrastructure/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro, prometheus:/prometheus]
+    networks: [intern]
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [monitorizare]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment: { GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-}", GF_USERS_ALLOW_SIGN_UP: "false", GF_ANALYTICS_REPORTING_ENABLED: "false", GF_ANALYTICS_CHECK_FOR_UPDATES: "false" }
+    ports: ["127.0.0.1:3001:3000"]
+    volumes: [./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro, ./infrastructure/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro, grafana:/var/lib/grafana]
+    depends_on: [prometheus]
+    networks: [intern, extern]
+networks:
+  intern: { internal: true } # bazele de date nu au nicio legatura cu internetul
+  extern: {}
+volumes: { postgres: {}, redis: {}, caddy: {}, prometheus: {}, grafana: {} }

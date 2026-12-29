@@ -1,0 +1,51 @@
+{
+  "name": "zyp-eth-arbitrage-pro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZyP ETH Arbitrage PRO: arbitraj cu Flash Loan pe Arbitrum One. Precision. Automation. Arbitrage.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.10"
+  },
+  "scripts": {
+    "build": "hardhat build",
+    "test": "npm run test:unit && npm run test:integration && npm run test:security",
+    "test:unit": "hardhat test mocha test/unit/ZyPArbitrage.test.ts",
+    "test:integration": "hardhat test mocha test/integration/realDex.test.ts",
+    "test:security": "hardhat test mocha test/security/reentrancy.test.ts && hardhat test solidity",
+    "test:fork": "hardhat test mocha test/fork/arbitrum.test.ts",
+    "test:report": "node scripts/test-report.mjs",
+    "coverage": "COVERAGE=1 hardhat test mocha test/unit/ZyPArbitrage.test.ts test/security/reentrancy.test.ts test/integration/realDex.test.ts --coverage",
+    "static-analysis": "bash scripts/static-analysis.sh"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.6.1",
+    "ethers": "6.18.0"
+  },
+  "devDependencies": {
+    "@cryptoalgebra/v1.9-directional-fee-core": "1.0.1",
+    "@cryptoalgebra/v1.9-directional-fee-periphery": "1.0.2",
+    "@nomicfoundation/hardhat-ethers": "4.2.3",
+    "@nomicfoundation/hardhat-ethers-chai-matchers": "3.0.14",
+    "@nomicfoundation/hardhat-keystore": "3.1.3",
+    "@nomicfoundation/hardhat-mocha": "4.0.2",
+    "@nomicfoundation/hardhat-network-helpers": "3.0.12",
+    "@nomicfoundation/hardhat-verify": "3.1.6",
+    "@types/chai": "5.2.3",
+    "@types/mocha": "10.0.10",
+    "@types/node": "26.6.12",
+    "@uniswap/v3-core": "1.0.1",
+    "@uniswap/v3-periphery": "1.4.4",
+    "chai": "6.3.0",
+    "forge-std": "github:foundry-rs/forge-std#v1.9.7",
+    "hardhat": "3.25.0",
+    "mocha": "12.0.3",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ]
+}

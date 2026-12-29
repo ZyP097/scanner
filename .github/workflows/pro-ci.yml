@@ -1,0 +1,195 @@
+name: ZyP PRO
+on:
+  push:
+    branches: [pro, main]
+    paths: ["ZyP-ETH-Arbitrage-PRO/**", ".github/workflows/pro-ci.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pro-ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: ZyP-ETH-Arbitrage-PRO
+jobs:
+  contracts:
+    name: Contracte (unitare, integrare, fuzz, invariant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - run: npm test
+  fork:
+    name: Teste pe fork Arbitrum One
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: RPC local peste mai multe servere publice
+        run: |
+          nohup node scripts/rpc-proxy.mjs 8599 > rpc-proxy.log 2>&1 &
+          echo "ARBITRUM_FORK_RPC_URL=http://127.0.0.1:8599" >> "$GITHUB_ENV"
+          sleep 2
+          curl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8599
+      - name: Toate testele contractelor, cu raport pentru lista de activare LIVE
+        run: npm run test:report
+      - run: npx hardhat run scripts/verify-addresses.ts --network fork
+      - name: Repetitia publicarii, pe o copie a retelei
+        run: npx hardhat run scripts/deploy.ts --network fork
+      - name: Costul real al publicarii (doar citire, fara nicio cheie)
+        run: npx hardhat run scripts/deploy.ts --network arbitrumRead
+      - name: Rapoartele, ca sa poata fi puse in proiect
+        run: echo '<<<ADRESE' && cat docs/ADRESE.md && echo '>>>ADRESE' && echo '<<<TESTE' && cat reports/tests.json && echo '>>>TESTE'
+      - if: always()
+        run: curl -sS http://127.0.0.1:8599
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapoarte
+          path: |
+            ZyP-ETH-Arbitrage-PRO/docs/ADRESE.md
+            ZyP-ETH-Arbitrage-PRO/reports/tests.json
+          if-no-files-found: ignore
+  backend:
+    name: Backend (logica si cap-coada, cu PostgreSQL si Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: zyp, POSTGRES_PASSWORD: zyp, POSTGRES_DB: zyp_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U zyp" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - run: npm run check -w backend
+      - run: npm test -w backend
+  testmode:
+    name: Modul TEST, motorul intreg pe o copie a retelei Arbitrum
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: zyp, POSTGRES_PASSWORD: zyp, POSTGRES_DB: zyp_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U zyp" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      ARBITRUM_FORK_RPC_URL: http://127.0.0.1:8599
+      LOG_LEVEL: info
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - name: Motorul pe copia retelei
+        run: |
+          nohup node scripts/rpc-proxy.mjs 8599 > rpc-proxy.log 2>&1 &
+          sleep 2
+          npm run test:fork -w backend
+      - if: always()
+        run: curl -sS http://127.0.0.1:8599 || true
+  paper:
+    name: Motorul pe Arbitrum real, in simulare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: zyp, POSTGRES_PASSWORD: zyp, POSTGRES_DB: zyp }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U zyp" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp
+      REDIS_URL: redis://127.0.0.1:6379
+      RUN_FOR_SECONDS: "240"
+      SNAPSHOT_DIR: ${{ github.workspace }}/snapshot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - run: npx tsx backend/main.ts
+      - run: node scripts/snapshot-summary.mjs "$SNAPSHOT_DIR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: snapshot, path: snapshot, if-no-files-found: ignore }
+  frontend:
+    name: Dashboard (tipuri si build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { NEXT_TELEMETRY_DISABLED: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run build -w frontend
+      - run: npm run check -w frontend
+      - name: Varianta publica, doar citire
+        run: npm run build:static -w frontend
+  server:
+    name: Serverul complet (Docker Compose, monitorizare, copie de siguranta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurare de proba
+        run: |
+          cp .env.example .env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/; s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 16)/; s/^ADMIN_TOKEN=.*/ADMIN_TOKEN=$(openssl rand -hex 32)/; s/^GRAFANA_PASSWORD=.*/GRAFANA_PASSWORD=$(openssl rand -hex 16)/" .env
+          mkdir -p backups && chmod 777 backups
+      - run: docker compose build
+      - run: docker compose --profile monitorizare up -d --wait --wait-timeout 180
+      - name: Dashboardul si motorul raspund prin acelasi punct de intrare
+        run: bash scripts/smoke.sh
+      - if: always()
+        run: docker compose ps -a && docker compose logs --tail 40 backend proxy backup
+      - if: always()
+        run: docker compose --profile monitorizare down -v
+  static:
+    name: Analiza statica (Slither) si acoperirea testelor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: pip install --quiet slither-analyzer==0.11.6 solc-select && solc-select install 0.8.24 && solc-select use 0.8.24
+      - run: npm run static-analysis
+      - run: npm run coverage
+      - name: Vulnerabilitati cunoscute in dependintele care ajung pe server
+        run: npm audit --omit=dev --audit-level=high
