@@ -37,6 +37,7 @@ export const CHAINS={
     tokens:["0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA","0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22","0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf","0x940181a94A35A4569E4529A3CDfB74e38FD98631","0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed","0x532f27101965dd16442E59d40670FaF5eBB142E4","0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b","0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb","0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452","0xA88594D404727625A9437C3f886C7643872296AE"].map(low)},
 };
 const hx=v=>BigInt(v).toString(16).padStart(64,"0"),pad=a=>a.padStart(64,"0");
+const NAMES={fd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9:"USDT",ff970a61a04b1ca14834a43f5de4533ebddb5cc8:"USDC.e"};
 const word=(h,i)=>{const s=h.slice(64*i,64*i+64);return s?BigInt("0x"+s):0n};
 function text(h){ // string ABI sau bytes32
   if(!h)return"";
@@ -55,7 +56,22 @@ export const host=u=>{try{return new URL(u).host}catch{return"adresă greșită"
 export function createEngine(chainKey){
   const C=CHAINS[chainKey],ETH={t:C.weth,dec:18,sym:"ETH"};
   const G={chain:C,url:null,ranked:[],servers:[],markets:null,cross:[],last:0};
-  async function rpc(method,params=[],u=G.url){
+  // cel mult 5 cereri deodata; la limita (429) sau eroare de retea incercam acelasi apel pe alt server
+  let busy=0;const queue=[];
+  async function rpc(method,params=[],u){
+    if(u)return send(method,params,u);
+    while(busy>=5)await new Promise(f=>queue.push(f));
+    busy++;
+    try{
+      const l=[G.url,...G.ranked.map(x=>x.u).filter(x=>x!==G.url)];let err;
+      for(const s of [...l,...l])try{return await send(method,params,s)}catch(e){
+        if(/out of gas|revert/i.test(e.message))throw e;
+        err=e;await new Promise(f=>setTimeout(f,250));
+      }
+      throw err;
+    }finally{busy--;queue.shift()?.()}
+  }
+  async function send(method,params,u){
     const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
     try{
       const r=await fetch(u,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:c.signal});
@@ -114,7 +130,7 @@ export function createEngine(chainKey){
   }
   G.load=async tokens=>{
     const meta=await multi(tokens.flatMap(t=>[[t,"95d89b41"],[t,"313ce567"]]));
-    const list=tokens.map((t,i)=>({t,sym:text(meta[2*i]),dec:meta[2*i+1]?Number(word(meta[2*i+1],0)):-1})).filter(m=>m.sym&&m.dec>=0&&m.dec<=36);
+    const list=tokens.map((t,i)=>({t,sym:NAMES[t]||text(meta[2*i]),dec:meta[2*i+1]?Number(word(meta[2*i+1],0)):-1})).filter(m=>m.sym&&m.dec>=0&&m.dec<=36);
     const ps=await findPools(list.map(y=>({x:ETH,y,min:C.minLiq})));
     for(const m of list)m.pools=ps.filter(p=>p.y===m);
     return list.filter(m=>m.pools.length);
