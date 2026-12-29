@@ -154,6 +154,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     const top=mine.length?Math.max(...mine):up[up.length>>1]||0; // fara servere cunoscute, luam mijlocul, ca un server care minte sa nu conteze
     for(const x of res)x.ok=x.ms!==null&&x.n>=top-Math.max(1,3000/C.block);
     res.sort((a,b)=>b.ok-a.ok||(b.u===own)-(a.u===own)||(a.ms??1e9)-(b.ms??1e9));
+    const hosts=new Set();for(const x of res)if(x.ok){const h=host(x.u);if(hosts.has(h)&&!x.own)x.ok=false;hosts.add(h)} // o singura adresa pentru fiecare server
     G.servers=res;G.ranked=res.filter(x=>x.ok);if(G.ranked.some(x=>x.sim))G.ranked=G.ranked.filter(x=>x.sim);G.url=G.ranked[0]?.u;G.spread=1;
     if(!G.url)throw Error(`Niciun server ${C.name} nu răspunde. Verifică internetul sau pune o adresă RPC proprie în Setări.`);
   };
@@ -424,12 +425,13 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       if(k<old*.9&&loss>1e-6)p[key]={k:Math.max(k,1e-6),until:Date.now()+60000};
     });
   }
-  let priced=0,l1At=0;
+  let priced=0,l1At=0;const gasSeen=[];
   async function gasPrice(tip){
     const now=Date.now();if(now-priced<3000)return;priced=now;
     try{
       G.price=BigInt((await rpc("eth_getBlockByNumber",["latest",false])).baseFeePerGas||0)+(C.tip??tip);
-      if(C.auto){const g=BigInt(await rpc("eth_gasPrice"));if(g>G.price)G.price=g}
+      if(C.auto){ // unele servere umfla pretul gasului: luam mijlocul ultimelor raspunsuri
+        gasSeen.push(BigInt(await rpc("eth_gasPrice")));if(gasSeen.length>7)gasSeen.shift();const g=[...gasSeen].sort((a,b)=>a<b?-1:1)[gasSeen.length>>1];if(g>G.price)G.price=g}
       if(C.l1&&now-l1At>30000){l1At=now;const r=await multi([["420000000000000000000000000000000000000f","f1c7a58b"+hx(500)]]);if(r[0])G.l1=word(r[0],0)}
     }catch(e){priced=0;throw e}
   }
@@ -559,7 +561,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   G.balances=async a=>{
     const all=[...G.markets],[bal]=await Promise.all([multi([[MC,"4d2301cc"+pad(a)],[C.weth,"70a08231"+pad(a)],...all.map(m=>[m.t,"70a08231"+pad(a)])]),read(G.pools(),"latest")]);
     if(!bal[0])throw Error("serverul nu a trimis soldul");
-    const items=[{s:"ETH",q:Number(word(bal[0],0))/1e18},{s:"WETH",q:Number(word(bal[1]||"",0))/1e18},...all.map((m,i)=>{const q=Number(word(bal[i+2]||"",0))/10**m.dec,r=mid(m);return{s:m.sym,q,e:r?q/r:0}})]
+    const items=[{s:ETH.sym,q:Number(word(bal[0],0))/1e18},{s:"W"+ETH.sym,q:Number(word(bal[1]||"",0))/1e18},...all.map((m,i)=>{const q=Number(word(bal[i+2]||"",0))/10**m.dec,r=mid(m);return{s:m.sym,q,e:r?q/r:0}})]
       .map(o=>({e:o.q,...o})).filter((o,i)=>i===0||o.q>0).sort((x,y)=>y.e-x.e);
     return{items,usd:G.usd()};
   };

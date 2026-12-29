@@ -5,7 +5,8 @@ import fs from "node:fs";
 import {fork} from "node:child_process";
 import {CHAINS,createEngine,pathText,host} from "./engine.js";
 import {NETS} from "./nets.js";
-const VERSION=5,wait=ms=>new Promise(f=>setTimeout(f,ms)),eth=v=>Number(v)/1e18,log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
+const VERSION=5,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in variatia gasului
+  wait=ms=>new Promise(f=>setTimeout(f,ms)),eth=v=>Number(v)/1e18,log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return d}};
 
 // ---------- procesul unei retele ----------
@@ -18,11 +19,11 @@ async function child({key,list,px,rpcs,minutes,self}){
     try{
       if(!G.url||fails>=5){await G.connect("",rpcs);s.tested=G.servers.length;fails=0;if(!main&&!C.block0){await G.learnChain();C.block0=1}if(G.markets)await G.bench()}
       if(!end){
-        if(!await G.wrapOK())throw Error("moneda retelei nu poate fi impachetata");
+        if(!await G.wrapOK()){s.lastErr="moneda rețelei nu poate fi folosită în simulare";break}
         if(main)await G.ready();
-        const got=await G.adopt(list,px);G.prune();if(!G.pools().length)throw Error("niciun fond utilizabil din "+list.length);
+        const got=await G.adopt(list,px);G.prune();if(!G.pools().length){s.lastErr="niciun fond utilizabil din "+list.length;break}
         await G.bench();
-        Object.assign(s,{servers:G.ranked.map(x=>({h:host(x.u),ms:x.ms})),nTok:G.markets.length,pools:G.pools().length,block:Math.round(C.block),hold:C.hold,simOK:G.simOK});
+        Object.assign(s,{servers:G.ranked.map(x=>({h:host(x.u),ms:x.ms,u:x.u})),nTok:G.markets.length,pools:G.pools().length,block:Math.round(C.block),hold:C.hold,simOK:G.simOK});
         if(self){const n={};for(const p of G.pools()){const k=p.name.replace(/ [\d,]+%$/,"")+" ["+p.t+"]";n[k]=(n[k]||0)+1}s.dex=n;s.got=got}
         log(N.name,"gata:",s.nTok,"tokenuri,",s.pools,"fonduri din",list.length,"adrese, bloc",s.block,"ms, servere",G.ranked.map(x=>host(x.u)+" "+x.score).slice(0,4).join(", "),"stare",G.tag);
         started=Date.now();end=started+minutes*60000;
@@ -32,7 +33,7 @@ async function child({key,list,px,rpcs,minutes,self}){
         if(!r.same)s.changes++;s.routes=r.routes;s.gas=Number(r.price)/1e9;s.usd=G.usd()||px;
         if(r.best&&(s.best===null||eth(r.best.net)>s.best)){s.best=eth(r.best.net);s.bestPath=pathText(r.best)}
         if(!r.same)for(const k of open.keys())if(!r.keys.has(k))open.delete(k);
-        for(const c of r.good)if(c.net>0n&&!open.has(c.key)){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
+        for(const c of r.good)if(eth(c.net)*s.usd>=MINUSD&&!open.has(c.key)){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
           const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
           open.set(c.key,pools);if(dup)continue;
           s.plus++;s.all+=eth(c.net);const hh=s.hours[new Date(r.at).getUTCHours()]??=[0,0];hh[0]++;hh[1]+=eth(c.net);
@@ -100,7 +101,7 @@ async function parent(){
   const more=await publicServers(),ready=[],jobs=[];let crawling=true;
   const crawler=(async()=>{for(const k of keys){
     const c=db.chains[k]??={};
-    if(!c.list||Date.now()-(c.listAt||0)>8*3600e3)try{const r=await crawl(k);log(NETS[k].name,"DexScreener:",r.list.length,"fonduri, pret",r.px,"erori",r.err);if(r.list.length){c.list=r.list;c.px=r.px;c.w=r.w;c.listAt=r.at}}catch(e){log(NETS[k].name,"DexScreener",e.message)}
+    if(!c.list||!c.px||Date.now()-(c.listAt||0)>8*3600e3)try{const r=await crawl(k);log(NETS[k].name,"DexScreener:",r.list.length,"fonduri, pret",r.px,"erori",r.err);if(r.list.length){c.list=r.list;c.px=r.px;c.w=r.w;c.listAt=r.at}}catch(e){log(NETS[k].name,"DexScreener",e.message)}
     ready.push(k);
   }crawling=false})();
   const worker=async()=>{

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ro"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Scanner arbitraj ETH</title>
+<title>Scanner arbitraj</title>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Scanner ETH">
 <link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap">
@@ -33,16 +33,16 @@ label.c{display:flex;align-items:center;gap:10px;font-size:16px;min-height:44px;
 .bar::after{content:"";position:absolute;left:75%;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
 strong{font-variant-numeric:tabular-nums;font-weight:600}.h strong{white-space:nowrap}
 summary{cursor:pointer;padding:12px 0 0;color:var(--mut);font-size:14px}details div,.w,#log div{display:flex;justify-content:space-between;gap:12px;padding:4px 0;font-variant-numeric:tabular-nums}
-details div{font-size:14px}.w,#log div,#finds div{padding:14px 0;border-top:1px solid var(--line)}.w strong{text-align:end}.w small{display:block;color:var(--mut);font-weight:400;font-size:14px}
-#log div,#finds div{display:block}#log small,#finds small{display:block;color:var(--mut);font-size:14px}#cents{font-size:18px;font-weight:600;min-height:1.5em}
-#net{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}#net button{flex:1 0 112px;background:none;border-color:#04130b;color:#04130b;padding:8px}#net button[aria-pressed=true]{background:#04130b;color:#fff}
+details div{font-size:14px}.w,#log div,.f{padding:14px 0;border-top:1px solid var(--line)}.w strong{text-align:end}.w small{display:block;color:var(--mut);font-weight:400;font-size:14px}
+#log div,.f{display:block}#log small,.f small{display:block;color:var(--mut);font-size:14px}#cents{font-size:18px;font-weight:600;min-height:1.5em}
+#pick{display:block;font-size:16px;margin-bottom:18px}#net{width:100%;min-height:48px;margin-top:4px;font:inherit;font-weight:600;border-radius:10px;border:1px solid #04130b;background:#04130b;color:#fff;padding:8px 14px}
 .neg{color:var(--bad)}.pos{color:var(--ok)}#err:not(:empty){color:var(--bad);padding:0 0 14px}
 @media(min-width:760px){.cards{display:grid;grid-template-columns:1fr 1fr;column-gap:36px}.t:nth-child(2){border:0}}
 @media(max-width:420px){nav button{font-size:14px}}
 </style></head><body>
 <div class="hero"><div class="in">
-<div class="top"><h1>Scanner arbitraj ETH</h1><button id="go" class="p">Pornește</button></div>
-<div id="net" role="group" aria-label="Rețeaua"><button data-c="base">Base</button><button data-c="arb">Arbitrum</button><button data-c="op">Optimism</button><button data-c="eth">Ethereum</button></div>
+<div class="top"><h1>Scanner arbitraj</h1><button id="go" class="p">Pornește</button></div>
+<label id="pick" for="net">Rețeaua<select id="net"></select></label>
 <div id="lab">Cel mai bun câștig acum, după taxe și gas</div>
 <div class="big" id="best">fără date</div>
 <div id="cents"></div>
@@ -54,11 +54,14 @@ details div{font-size:14px}.w,#log div,#finds div{padding:14px 0;border-top:1px 
 <section id="scan"><h2>Cel mai aproape de profit</h2>
 <p>Bara arată prețul după taxele de schimb. Trebuie să treacă de linie ca să existe o ocazie, apoi se scade gasul.</p>
 <div id="list" class="cards"><p>Aici apar tokenurile după pornire.</p></div>
-<h2>Alte trasee</h2><p>Prin două tokenuri la rând sau între fonduri fără ETH, de exemplu USDC → cbBTC → USDC.</p><div id="tri" class="cards"><p>Aici apar traseele după pornire.</p></div></section>
+<h2>Alte trasee</h2><p>Prin două tokenuri la rând sau între fonduri care nu pornesc din moneda rețelei, de exemplu USDC → WETH → USDC.</p><div id="tri" class="cards"><p>Aici apar traseele după pornire.</p></div></section>
 <section id="age" hidden><h2>Agentul automat</h2>
-<p>Lucrează singur pe Base, Arbitrum și Optimism, chiar și cu iPadul închis. Verifică prețurile de câteva ori pe secundă și simulează fiecare ocazie până la capăt, cu taxe și gas. Nu are chei și nu face tranzacții.</p>
-<p id="amsg" role="status">Se încarcă…</p><div id="asum"></div>
-<p style="margin-top:16px">„Au rezistat” sunt ocaziile care mai erau pe plus după 0,4–0,5 secunde, cât i-ar lua unui bot să trimită tranzacția. Doar pe acestea le-ai fi putut prinde, și numai dacă nimeni nu era mai rapid.</p>
+<p>Lucrează singur, chiar și cu iPadul închis. Urmărește mai multe rețele, își găsește singur schimburile și simulează fiecare ocazie până la capăt, cu taxe și gas. Nu are chei și nu face tranzacții.</p>
+<p id="amsg" role="status">Se încarcă…</p>
+<h2>Rețelele, de la cea mai bună</h2>
+<p>Contează cât au rezistat ocaziile. Cele care dispar în mai puțin de o secundă sunt luate de boți foarte rapizi. Cele care țin 3 secunde sau mai mult ar putea fi prinse și de un bot obișnuit.</p>
+<div id="asum"></div>
+<h2>Ocazii care au rezistat 3 secunde</h2><div id="finds3"></div>
 <h2>Ultimele ocazii găsite</h2><div id="finds"></div>
 <h2>Cele mai bune servere</h2><p>Agentul testează toate serverele publice din Chainlist și le păstrează pe cele care dau date corecte și cele mai proaspete.</p><div id="aserv"></div>
 <button id="reload" style="margin-top:14px">Reîncarcă</button></section>
@@ -71,7 +74,7 @@ details div{font-size:14px}.w,#log div,#finds div{padding:14px 0;border-top:1px 
 <button id="clear" style="margin-top:10px">Șterge istoricul</button></section>
 <section id="set" hidden><h2>Setări</h2>
 <div class="row">
-<label>Câștig minim pentru alertă (ETH)<input id="min" type="number" min="0" step="any" value="0.00001"></label>
+<label>Câștig minim pentru alertă (cenți)<input id="min" type="number" min="0" step="any" value="5"></label>
 <label>Bacșiș validator pe Ethereum (gwei)<input id="tip" type="number" min="0" step="0.1" value="1"></label>
 <label>Adresă RPC proprie (opțional)<input id="rpc" type="url" placeholder="https://..." autocomplete="off"></label>
 </div>
@@ -85,93 +88,117 @@ details div{font-size:14px}.w,#log div,#finds div{padding:14px 0;border-top:1px 
 <p>Un câștig pe hârtie nu înseamnă câștig sigur: alți boți pot lua ocazia înaintea ta.</p></section>
 </main>
 <script type="module">
-import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=14";
-const $=i=>document.getElementById(i);
-const DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
+import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=15";
+import {NETS} from "./nets.js?v=15";
+const $=i=>document.getElementById(i),DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
+const INFO={...NETS,eth:{main:true,name:"Ethereum"}};
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-const eth=(v,d=5)=>(Number(v)/1e18).toLocaleString("ro-RO",{minimumFractionDigits:d,maximumFractionDigits:d});
-const num=v=>v.toLocaleString("ro-RO",{maximumSignificantDigits:6});
+const sym=k=>INFO[k]?.sym||"ETH",amt=(x,k)=>x.toLocaleString("ro-RO",{maximumSignificantDigits:3})+" "+sym(k);
+const num=v=>v.toLocaleString("ro-RO",{maximumSignificantDigits:6}),big=v=>Math.round(v).toLocaleString("ro-RO");
 const pct=v=>(v*100).toLocaleString("ro-RO",{minimumFractionDigits:3,maximumFractionDigits:3})+"%";
 const when=t=>new Date(t).toLocaleString("ro-RO",{dateStyle:"short",timeStyle:"short"});
+const money=d=>{const c=d*100;return Math.abs(c)>=100?d.toLocaleString("ro-RO",{maximumFractionDigits:2})+" $":c.toLocaleString("ro-RO",{maximumFractionDigits:Math.abs(c)<10?2:0})+" cenți"};
+const secs=ms=>(ms/1000).toLocaleString("ro-RO",{maximumFractionDigits:1})+" s",wei=v=>Number(v)/1e18;
 function el(tag,txt,cls){const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e}
 function row(l,v,sm,cls){const d=el("div",null,"w"),b=el("strong",v,cls);if(sm)b.append(el("small",sm));d.append(el("span",l),b);return d}
-const empty=()=>({v:3,blocks:0,plus:0,held:0,max:null,log:[],nets:[]});
-const cents=(e,usd)=>{const c=e*usd*100;return Math.abs(c)>=100?(c/100).toLocaleString("ro-RO",{maximumFractionDigits:2})+" $":c.toLocaleString("ro-RO",{maximumFractionDigits:Math.abs(c)<10?2:0})+" cenți"};
-const secs=ms=>(ms/1000).toLocaleString("ro-RO",{maximumFractionDigits:1})+" s";
+const empty=()=>({v:4,looks:0,plus:0,held:0,max:null,log:[],nets:[]});
 
-let net=get("arb-net","base");if(!CHAINS[net])net="eth";
-const engines={};let G,hist,custom,timer,on=false,fails=0,lock,audio,ws,wake,head=0,open_=new Set();
-const digits=()=>net==="eth"?5:6;
-for(const i of ["min","tip"]){const v=get("arb-"+i+(i==="min"?"2":""),null);if(v!==null)$(i).value=v;$(i).onchange=()=>put("arb-"+i+(i==="min"?"2":""),$(i).value)}
+// ---------- rezultatele agentului ----------
+let AG=null;
+async function data(fresh){
+  if(AG&&!fresh&&Date.now()-AG.got<120000)return AG;
+  const r=await fetch(DATA+"?t="+Math.floor(Date.now()/60000),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("HTTP "+r.status);
+  AG=await r.json();AG.got=Date.now();return AG;
+}
+const perDay=(c,x)=>(c[x]||0)*(c.usd||0)/Math.max(c.min||0,1)*1440;
+const ranked=d=>Object.entries(d.chains).filter(([k,c])=>INFO[k]&&c.min>0).sort(([,a],[,b])=>perDay(b,"s3")-perDay(a,"s3")||perDay(b,"sum")-perDay(a,"sum")||perDay(b,"all")-perDay(a,"all")||(b.best*b.usd||-9)-(a.best*a.usd||-9));
+
+// ---------- reteaua aleasa ----------
+let net=get("arb-net","base");if(!INFO[net])net="base";
+const engines={};let G=null,hist,custom,timer,on=false,fails=0,lock,audio,ws,wake,head=0,open_=new Set();
+{const v=get("arb-min3",null);if(v!==null)$("min").value=v;$("min").onchange=()=>put("arb-min3",$("min").value)}
+{const v=get("arb-tip",null);if(v!==null)$("tip").value=v;$("tip").onchange=()=>put("arb-tip",$("tip").value)}
 $("snd").checked=get("arb-snd",true);$("snd").onchange=()=>put("arb-snd",$("snd").checked);
 const tip=()=>BigInt(Math.round(Math.max(0,Number($("tip").value)||0)*1e9)),own=()=>$("rpc").value.trim();
 const saveHist=()=>put("arb-hist-"+net,hist);
-
 const tabs=[...document.querySelectorAll("nav button")];
 function tab(v){for(const b of tabs){const s=b.dataset.v===v;b.setAttribute("aria-selected",s);$(b.dataset.v).hidden=!s}put("arb-tab",v);if(v==="age")agent()}
 for(const b of tabs)b.onclick=()=>tab(b.dataset.v);
-
-function select(k){
-  net=k;put("arb-net",k);G=engines[k]??=createEngine(k);
-  hist=get("arb-hist-"+k,null);if(hist?.v!==3)hist=empty(); // istoricul vechi masura altfel
-  custom=get(k==="eth"?"arb-tokens":"arb-tokens-"+k,[]).filter(a=>/^[0-9a-f]{40}$/.test(a));open_=new Set();
-  for(const b of $("net").children)b.setAttribute("aria-pressed",b.dataset.c===k);
-  $("best").textContent="fără date";$("cents").textContent="";
-  $("info").textContent="Apasă Pornește. Este doar simulare, nu se trimite nimic.";
-  $("list").replaceChildren(el("p","Aici apar tokenurile după pornire."));$("tri").replaceChildren(el("p","Aici apar traseele după pornire."));
-  $("wlist").replaceChildren();$("wmsg").textContent="";$("err").textContent="";$("addmsg").textContent="";
-  servers();history_();
+function choices(){
+  const best=AG?ranked(AG).map(([k])=>k):[],l=[...best,...Object.keys(INFO).filter(k=>!best.includes(k))];
+  $("net").replaceChildren(...l.map(k=>{const o=el("option",INFO[k].name);o.value=k;return o}));$("net").value=net;
 }
-for(const b of $("net").children)b.onclick=()=>{if(b.dataset.c===net)return;const was=on;if(on)stop();$("rpc").value="";select(b.dataset.c);if(was)start()};
-
+function select(k){
+  net=k;put("arb-net",k);G=engines[k]||null;hist=get("arb-hist-"+k,null);if(hist?.v!==4)hist=empty();
+  custom=get(k==="eth"?"arb-tokens":"arb-tokens-"+k,[]).filter(a=>/^[0-9a-f]{40}$/.test(a));open_=new Set();$("net").value=k;
+  $("best").textContent="fără date";$("cents").textContent="";$("info").textContent="Apasă Pornește. Este doar simulare, nu se trimite nimic.";
+  $("list").replaceChildren(el("p","Aici apar tokenurile după pornire."));$("tri").replaceChildren(el("p","Aici apar traseele după pornire."));
+  $("wlist").replaceChildren();$("wmsg").textContent="";$("err").textContent="";$("addmsg").textContent="";servers();history_();
+}
+$("net").onchange=()=>{const was=on;if(on)stop();$("rpc").value="";select($("net").value);if(was)start()};
+// conectare si incarcarea fondurilor, din lista agentului
+async function prepare(){
+  const k=net,n=INFO[k];let c=null;try{c=(await data()).chains[k]}catch{}
+  if(!engines[k]){
+    if(!n.main&&!c?.list?.length)throw Error("Agentul nu a apucat încă să cerceteze rețeaua "+n.name+".");
+    engines[k]=n.main?createEngine(k):createEngine({...n,weth:n.weth||c.w,rpcs:(c.servers||[]).map(s=>s.u).filter(Boolean)});
+    if(n.main&&n.v4)engines[k].chain.v4=n.v4;
+  }
+  const g=engines[k];if(k===net)G=g;
+  if(!g.url)await g.connect(own());
+  if(!g.loaded){
+    if(!n.main)await g.learnChain();else await g.ready(custom);
+    if(c?.list)await g.adopt(c.list.slice(0,n.main?150:300),c.px);
+    if(!g.markets?.length)throw Error("Nu am putut citi fondurile. Încearcă din nou.");
+    g.prune();await g.bench(2);g.loaded=true;
+  }
+  return g;
+}
 function servers(){
-  $("srv").replaceChildren(...G.servers.map(x=>row(host(x.u)+(x.u===G.url?" (folosit)":""),x.ms===null?"nu răspunde":x.ok?x.ms+" ms":"de rezervă","",x.ok?"pos":x.ms===null?"neg":"")));
+  $("srv").replaceChildren(...(G?.servers||[]).map(x=>row(host(x.u)+(x.u===G.url?" (folosit)":""),x.ms===null?"nu răspunde":x.ok?x.ms+" ms":"de rezervă","",x.ok?"pos":x.ms===null?"neg":"")));
 }
 function draw(){
   const v=$("chart"),W=v.clientWidth,H=150,p=hist.nets;v.setAttribute("viewBox",`0 0 ${W} ${H}`);
   if(p.length<2){v.innerHTML=`<path d="M0 110H${W}V150H0Z" fill="#04130b" opacity=".85"/><text x="20" y="98" font-size="14" fill="#04130b">Graficul apare după două scanări</text>`;return}
-  const m=Math.max(...p.map(Math.abs),1),lo=Math.min(-m*.25,...p),hi=Math.max(m*.25,...p),y=x=>16+(hi-x)/(hi-lo)*(H-46),x=i=>i/(p.length-1)*W;
+  const m=Math.max(...p.map(Math.abs),.1),lo=Math.min(-m*.25,...p),hi=Math.max(m*.25,...p),y=x=>16+(hi-x)/(hi-lo)*(H-46),x=i=>i/(p.length-1)*W;
   v.innerHTML=`<path d="M0 ${H}${p.map((q,i)=>`L${x(i).toFixed(1)} ${y(q).toFixed(1)}`).join("")}L${W} ${H}Z" fill="#04130b"/><path d="M0 ${y(0)}H${W}" stroke="#fff" stroke-width="2" stroke-dasharray="6 5"/><text x="20" y="${H-8}" font-size="13" fill="#fff">Cel mai bun câștig, ultimele ${p.length} scanări. Linia albă: zero</text>`;
 }
+const lasted=ms=>ms==null?"se verifică":ms?"a rezistat "+secs(ms)+(ms>=40000?" sau mai mult":""):"a dispărut imediat";
 function history_(){
-  draw();const h=CHAINS[net].hold;
-  $("stats").textContent=hist.blocks?`${CHAINS[net].name}: ${hist.blocks} scanări, ${hist.plus} ocazii pe plus, dintre care ${hist.held} au rezistat cel puțin ${secs(h)}. Cel mai bun câștig: ${hist.max===null?"niciunul":eth(BigInt(hist.max),digits())+" ETH"}.`:`Nicio scanare pe ${CHAINS[net].name} încă.`;
-  $("log").replaceChildren(...hist.log.map(o=>{const d=el("div",o.dir);d.append(el("small",`${when(o.at)}, sumă ${eth(BigInt(o.x),3)} ETH, câștig ${eth(BigInt(o.net),6)} ETH, ${o.ms==null?"se verifică":o.ms?"a rezistat "+secs(o.ms):"a dispărut imediat"}`));return d}));
+  draw();const name=INFO[net].name;
+  $("stats").textContent=hist.looks?`${name}: ${big(hist.looks)} scanări, ${hist.plus} ocazii pe plus, dintre care ${hist.held} au rezistat cel puțin 3 secunde. Cel mai bun câștig: ${hist.max===null?"niciunul":money(hist.max)}.`:`Nicio scanare pe ${name} încă.`;
+  $("log").replaceChildren(...hist.log.map(o=>{const d=el("div",o.dir);d.append(el("small",`${when(o.at)}, sumă ${money(o.x)}, câștig ${money(o.net)}, ${lasted(o.ms)}`));return d}));
 }
 const ro=new ResizeObserver(draw);
 function beep(){
   if(!$("snd").checked||!audio)return;
   try{const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;o.frequency.value=880;g.gain.setValueAtTime(.2,t);g.gain.exponentialRampToValueAtTime(.001,t+.6);o.connect(g).connect(audio.destination);o.start();o.stop(t+.6)}catch{}
 }
-function card(title,c){
+function card(title,c,usd){
   const d=el("div",null,"t"),h=el("div",null,"h"),bar=el("div",null,"bar"),i=el("i");
   h.append(el("b",title),el("strong",pct(c.mar),c.mar>0?"pos":""));
   i.style.width=Math.max(2,Math.min(100,75+c.mar*100*75))+"%";bar.append(i); // linia (0%) este la 75% din bara
   d.append(h,el("p",pathText(c)),bar);
-  if(c.net!==undefined){const w=el("div",null,"h");w.style.paddingTop="10px";w.append(el("span","Net după gas, cu "+eth(c.x,3)+" ETH"),el("strong",eth(c.net,digits())+" ETH",c.net>0n?"pos":"neg"));d.append(w)}
+  if(c.net!==undefined){const w=el("div",null,"h");w.style.paddingTop="10px";w.append(el("span","După gas, cu "+money(wei(c.x)*usd)),el("strong",(c.net>0n?"+":"")+money(wei(c.net)*usd),c.net>0n?"pos":"neg"));d.append(w)}
   return d;
 }
 function show(r){
-  const {best,rows,tri,good}=r,H=hist,g=G,usd=g.usd();
-  H.blocks++;
-  if(best&&(H.max===null||best.net>BigInt(H.max)))H.max=String(best.net);
-  const now=new Set(good.filter(c=>c.net>0n).map(c=>c.key));for(const k of open_)if(!now.has(k))open_.delete(k);
+  const {best,rows,tri,good}=r,H=hist,g=G,usd=g.usd()||1,val=c=>wei(c.net)*usd;H.looks++;
+  if(best&&(H.max===null||val(best)>H.max))H.max=val(best);
+  if(!r.same)for(const k of open_)if(!r.keys.has(k))open_.delete(k);
   if(best?.net>0n&&!open_.has(best.key)){ // o ocazie se numara o singura data cat ramane deschisa
-    open_.add(best.key);H.plus++;
-    const o={at:Date.now(),dir:pathText(best),net:String(best.net),x:String(best.x),ms:null};H.log.unshift(o);H.log.length=Math.min(H.log.length,50);
-    if(Number(best.net)/1e18>=(Number($("min").value)||0))beep();
-    g.track(best,r.at).then(v=>{o.ms=v.ms;if(v.ms>=g.chain.hold)H.held++;if(H===hist){saveHist();history_()}}).catch(()=>{});
+    open_.add(best.key);H.plus++;const o={at:Date.now(),dir:pathText(best),net:val(best),x:wei(best.x)*usd,ms:null};H.log.unshift(o);H.log.length=Math.min(H.log.length,50);
+    if(o.net*100>=(Number($("min").value)||0))beep();
+    g.track(best,r.at).then(v=>{o.ms=v.ms;if(v.ms>=3000)H.held++;if(H===hist){saveHist();history_()}}).catch(()=>{});
   }
-  if(best){H.nets.push(Math.round(Number(best.net)/1e10)/100);H.nets=H.nets.slice(-150)}
+  if(best){H.nets.push(Math.round(val(best)*1e4)/100);H.nets=H.nets.slice(-150)}
   saveHist();
-  $("best").textContent=best?eth(best.net,digits())+" ETH":"nimic acum";
-  $("cents").textContent=best&&usd?(best.net>0n?"+":"")+cents(Number(best.net)/1e18,usd):"";
-  $("info").textContent=`Ora ${new Date().toLocaleTimeString("ro-RO")}, bloc ${r.n}. ${r.all} fonduri, ${r.routes.toLocaleString("ro-RO")} trasee. Gas ${(Number(r.price)/1e9).toLocaleString("ro-RO",{maximumSignificantDigits:3})} gwei. Citit în ${secs(r.ms)} de la ${host(G.url)}.`;
+  $("best").textContent=best?(best.net>0n?"+":"")+money(val(best)):"nimic acum";$("cents").textContent=best?amt(wei(best.net),net):"";
+  $("info").textContent=`Ora ${new Date().toLocaleTimeString("ro-RO")}, bloc ${r.n}. ${r.all} fonduri, ${big(r.routes)} trasee. Citit în ${secs(r.ms)} de la ${host(g.url)}.`;
   const opened=new Set([...document.querySelectorAll("details[open]")].map(d=>d.dataset.t));
-  $("tri").replaceChildren(...tri.slice(0,6).map(c=>card(midText(c),c)));if(!tri.length)$("tri").append(el("p","Niciun traseu disponibil."));
+  $("tri").replaceChildren(...tri.slice(0,6).map(c=>card(midText(c),c,usd)));if(!tri.length)$("tri").append(el("p","Niciun traseu disponibil."));
   $("list").replaceChildren(...rows.slice(0,20).map(({m,ps,top})=>{
-    const d=card(m.sym,top),t=el("details");
-    t.dataset.t=m.t;t.open=opened.has(m.t);t.append(el("summary",`Toate prețurile (${ps.length})`));
+    const d=card(m.sym,top,usd),t=el("details");t.dataset.t=m.t;t.open=opened.has(m.t);t.append(el("summary",`Toate prețurile (${ps.length})`));
     for(const p of [...ps].sort((a,b)=>b.rate-a.rate)){const r=el("div");r.append(el("span",p.name),el("strong",`${num(p.rate)} ${m.sym}`));t.append(r)}
     d.append(t);return d;
   }));
@@ -179,7 +206,7 @@ function show(r){
 }
 function listen(k=0){ // semnal instant la bloc nou (Ethereum); in rest ramane verificarea periodica
   try{ws?.close()}catch{}
-  const L=CHAINS[net].ws;if(!on||!L)return;
+  const L=G?.chain.ws;if(!on||!L)return;
   let w;try{w=ws=new WebSocket(L[k%L.length])}catch{return}
   w.onopen=()=>w.send('{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["newHeads"]}');
   w.onmessage=e=>{try{const n=Number(JSON.parse(e.data).params?.result?.number);if(w===ws&&n>head){head=n;wake?.()}}catch{}};
@@ -190,79 +217,79 @@ async function awake(){try{if(on&&document.visibilityState==="visible")lock=awai
 document.addEventListener("visibilitychange",awake);
 async function loop(id,g){
   while(id===timer){
-    try{const r=await g.scan({tip:tip(),full:true});if(id!==timer)return;fails=0;$("err").textContent="";if(r)show(r)}
+    try{const r=await g.scan({tip:g.chain.auto?0n:tip(),full:true});if(id!==timer)return;fails=0;$("err").textContent="";if(r)show(r)}
     catch(e){
       if(id!==timer)return;
       if(++fails>=2)$("err").textContent="Scanarea a eșuat, schimb serverul: "+e.message;
       try{await g.nextServer(own())}catch{}if(id===timer)servers();
       await new Promise(f=>setTimeout(f,1500));continue;
     }
-    await(head>g.last?new Promise(f=>setTimeout(f,700)):pause(Math.max(1000,g.chain.every))); // serverul poate fi putin in urma semnalului
+    await(head>g.last?new Promise(f=>setTimeout(f,700)):pause(Math.max(1000,g.chain.every)));
   }
 }
 function stop(){timer={};on=false;wake?.();try{ws?.close()}catch{}try{lock?.release()}catch{}$("go").textContent="Pornește";$("info").textContent="Oprit."}
 async function start(){
-  const id=timer={},g=G;on=true;head=0;g.last=0;$("go").textContent="Oprește";$("err").textContent="";$("info").textContent=`Mă conectez la ${g.chain.name}…`;
+  const id=timer={};on=true;head=0;$("go").textContent="Oprește";$("err").textContent="";$("info").textContent=`Mă conectez la ${INFO[net].name} și citesc fondurile…`;
   try{audio??=new(window.AudioContext||window.webkitAudioContext)();audio.resume()}catch{}
   awake();
-  try{await g.connect(own());if(id!==timer)return;servers();await g.ready(custom,await found());if(id!==timer)return;await g.bench(2);if(id!==timer)return;servers();listen();loop(id,g)}
+  try{const g=await prepare();if(id!==timer)return;g.last=0;servers();listen();loop(id,g)}
   catch(e){if(id!==timer)return;stop();$("info").textContent="Neconectat.";$("err").textContent=e.message}
 }
 $("go").onclick=()=>on?stop():start();
 
-async function found(){ // tokenurile gasite de agent pentru reteaua aleasa
-  const k=net;try{const r=await fetch(DATA+"?t="+Math.floor(Date.now()/60000),{signal:AbortSignal.timeout(5000)});return((await r.json()).chains[k]?.tokens||[]).filter(a=>/^[0-9a-f]{40}$/.test(a))}catch{return[]}
+// ---------- fila Agent ----------
+function find(o,d){
+  const c=d.chains[o.chain]||{},u=c.usd||0,e=el("div",o.path,"f");
+  e.append(el("small",`${INFO[o.chain]?.name||o.chain}, ${when(o.at)}, sumă ${money(o.x*u)}, câștig ${money(o.net*u)}, ${lasted(o.ms)}${o.win?.bot?`. Luată de alt bot după ${secs(o.win.ms)}, care a plătit ${money(o.win.tip*u)} în plus ca să fie primul`:""}`));return e;
 }
-async function agent(){
+async function agent(fresh){
   $("amsg").textContent="Se încarcă…";
   try{
-    const r=await fetch(DATA+"?t="+Math.floor(Date.now()/60000));if(!r.ok)throw Error(r.status===404?"agentul nu a terminat încă prima scanare":"HTTP "+r.status);
-    const d=await r.json(),f=(v,n=6)=>v.toLocaleString("ro-RO",{minimumFractionDigits:n,maximumFractionDigits:n}),L=Object.entries(d.chains).filter(([k,c])=>CHAINS[k]&&c.looks);
+    const d=await data(fresh),L=ranked(d);choices();
     $("amsg").textContent=`Ultima rulare: ${when(d.last)}. Rulări: ${d.runs}, din ${when(d.since)}.`;
-    $("asum").replaceChildren(...L.sort(([,a],[,b])=>b.sum-a.sum||(b.best??-9)-(a.best??-9)).map(([k,c])=>row(CHAINS[k].name,c.sum>0?`+${f(c.sum)} ETH (${cents(c.sum,c.usd||0)})`:"fără profit încă",
-      `${c.nTok} tokenuri, ${c.pools} fonduri, ${c.looks.toLocaleString("ro-RO")} verificări în ${Math.round(c.min)} min. ${c.plus} ocazii pe plus${c.plus?` (în total ${cents(c.all||0,c.usd)})`:""}, ${c.held} au rezistat. ${c.won?`${c.won} au fost luate de alți boți, în medie după ${secs(c.wonMs/c.won)}; ei au plătit ${Math.round(c.wonTip/c.wonNet*100)}% din câștig ca să fie primii. `:""}${c.best===null?"":`Cel mai bun câștig: ${f(c.best)} ETH.`}${c.min>=60&&c.all>0?` În ritmul acesta ar fi cel mult ${cents(c.all/c.min*1440,c.usd)} pe zi, dacă le-ai prinde pe toate.`:""}`,c.sum>0?"pos":"")));
-    $("aserv").replaceChildren(...L.filter(([,c])=>c.servers).map(([k,c])=>{const l=c.servers;return row(CHAINS[k].name,l[0]?`${l[0].h}, ${l[0].ms} ms`:"niciunul",`din ${c.tested} testate. Rezerve: ${l.slice(1,5).map(x=>x.h).join(", ")||"niciuna"}`)}));
-    $("finds").replaceChildren(...d.finds.slice(0,40).map(o=>{const e=el("div",o.path),u=d.chains[o.chain]?.usd||0;e.append(el("small",`${CHAINS[o.chain]?.name}, ${when(o.at)}, sumă ${f(o.x,3)} ETH, câștig ${f(o.net)} ETH (${cents(o.net,u)}), ${o.ms?"a rezistat "+secs(o.ms):"a dispărut imediat"}${o.win?.bot?`. Luată de alt bot după ${secs(o.win.ms)}, care a plătit ${cents(o.win.tip,u)} ca să fie primul`:""}`));return e}));
-    if(!d.finds.length)$("finds").append(el("p","Nicio ocazie găsită până acum."));
+    $("asum").replaceChildren(...L.map(([k,c])=>{const u=c.usd||0;return row(INFO[k].name,c.s3>0?`${money(c.s3*u)} au ținut 3 s`:c.sum>0?`${money(c.sum*u)} au ținut ${secs(c.hold)}`:"nimic care să țină",
+      `${c.pools} fonduri, ${big(c.min)} min. ${c.plus} ocazii, în total ${money(c.all*u)}. ${c.held} au ținut ${secs(c.hold)}, ${c.h3||0} peste 3 s, ${c.h10||0} peste 10 s.`+(c.min>=60&&c.s3>0?` În ritmul acesta: ${money(perDay(c,"s3"))} pe zi din cele de peste 3 s.`:""),c.sum>0?"pos":"")}));
+    const f3=d.finds.filter(o=>o.ms>=3000).slice(0,25);$("finds3").replaceChildren(...f3.map(o=>find(o,d)));if(!f3.length)$("finds3").append(el("p","Niciuna până acum."));
+    $("finds").replaceChildren(...d.finds.slice(0,30).map(o=>find(o,d)));if(!d.finds.length)$("finds").append(el("p","Nicio ocazie găsită până acum."));
+    $("aserv").replaceChildren(...L.filter(([,c])=>c.servers?.length).map(([k,c])=>row(INFO[k].name,`${c.servers[0].h}, ${c.servers[0].ms} ms`,`din ${c.tested} testate. Rezerve: ${c.servers.slice(1,4).map(x=>x.h).join(", ")||"niciuna"}`)));
   }catch(e){$("amsg").textContent="Nu am rezultate: "+e.message+"."}
 }
-$("reload").onclick=agent;
+$("reload").onclick=()=>agent(true);
 
+// ---------- portofel, tokenuri, servere ----------
 let wid;
 async function wallet(){
-  const a=$("adr").value.trim().toLowerCase().replace(/^0x/,""),msg=$("wmsg"),id=wid={},g=G;
+  const a=$("adr").value.trim().toLowerCase().replace(/^0x/,""),msg=$("wmsg"),id=wid={},k=net;
   if(!/^[0-9a-f]{40}$/.test(a)){
     if(/^[0-9a-f]{64}$/.test(a)||/\s/.test(a)){$("adr").value="";msg.textContent="Asta pare o cheie privată sau o frază de recuperare. Am șters-o din câmp și nu am trimis-o. Pune doar adresa publică, care are 42 de caractere.";return}
     msg.textContent="Adresa nu este validă. Trebuie să înceapă cu 0x și să aibă 42 de caractere.";return;
   }
   msg.textContent="Citesc soldul…";$("wlist").replaceChildren();
   try{
-    if(!g.url)await g.connect(own());await g.ready(custom,await found());
-    const {items,usd}=await g.balances(a);if(id!==wid||g!==G)return;
-    const money=e=>usd?(e*usd).toLocaleString("ro-RO",{maximumFractionDigits:2})+" USD":"",tot=items.reduce((n,o)=>n+o.e,0);
-    $("wlist").replaceChildren(row("Total estimat",money(tot)||num(tot)+" ETH",num(tot)+" ETH"),...items.map(o=>row(o.s,num(o.q),money(o.e))));
-    msg.textContent=`Adresa 0x${a.slice(0,4)}…${a.slice(-4)}, ora ${new Date().toLocaleTimeString("ro-RO")}. Apar ETH, WETH și tokenurile din scanner, doar pe ${g.chain.name}.`;
+    const g=await prepare(),{items,usd}=await g.balances(a);if(id!==wid||k!==net)return;
+    const val=e=>usd?money(e*usd):"",tot=items.reduce((n,o)=>n+o.e,0);
+    $("wlist").replaceChildren(row("Total estimat",val(tot)||amt(tot,k),amt(tot,k)),...items.map(o=>row(o.s,num(o.q),val(o.e))));
+    msg.textContent=`Adresa 0x${a.slice(0,4)}…${a.slice(-4)}, ora ${new Date().toLocaleTimeString("ro-RO")}. Apar ${sym(k)} și tokenurile din scanner, doar pe ${INFO[k].name}.`;
     put("arb-adr","0x"+a);
   }catch(e){if(id===wid)msg.textContent="Nu am putut citi soldul: "+e.message}
 }
 $("see").onclick=wallet;$("adr").value=get("arb-adr","");
 $("forget").onclick=()=>{wid={};$("adr").value="";try{localStorage.removeItem("arb-adr")}catch{}$("wlist").replaceChildren();$("wmsg").textContent="Am uitat adresa."};
 $("add").onclick=async()=>{
-  const a=$("tok").value.trim().toLowerCase().replace(/^0x/,""),msg=$("addmsg"),g=G;
+  const a=$("tok").value.trim().toLowerCase().replace(/^0x/,""),msg=$("addmsg"),k=net;
+  if(!INFO[k].main)return msg.textContent=`Pe ${INFO[k].name} agentul își găsește singur tokenurile. Poți adăuga manual pe Base, Arbitrum, Optimism și Ethereum.`;
   if(!/^[0-9a-f]{40}$/.test(a))return msg.textContent="Adresa nu este validă. Trebuie să înceapă cu 0x și să aibă 42 de caractere.";
-  if(g.chain.tokens.includes(a)||custom.includes(a))return msg.textContent="Tokenul este deja în listă.";
+  if(CHAINS[k].tokens.includes(a)||custom.includes(a))return msg.textContent="Tokenul este deja în listă.";
   msg.textContent="Verific…";
   try{
-    if(!g.url)await g.connect(own());
-    const [m]=await g.load([a]);if(g!==G)return;
-    if(!m||m.pools.length<2)return msg.textContent=`Nu am găsit cel puțin două fonduri cu lichiditate pentru acest token pe ${g.chain.name}.`;
-    custom.push(a);put(net==="eth"?"arb-tokens":"arb-tokens-"+net,custom);
-    if(g.markets){g.markets.push(m);try{await g.loadCross()}catch{}}
+    const g=await prepare(),[m]=await g.load([a]);if(k!==net)return;
+    if(!m||m.pools.length<2)return msg.textContent=`Nu am găsit cel puțin două fonduri cu lichiditate pentru acest token pe ${INFO[k].name}.`;
+    custom.push(a);put(k==="eth"?"arb-tokens":"arb-tokens-"+k,custom);if(!g.markets.some(x=>x.t===a))g.markets.push(m);
     $("tok").value="";msg.textContent=m.sym+" a fost adăugat.";
   }catch(e){msg.textContent="Nu am putut verifica: "+e.message}
 };
-$("test").onclick=async()=>{$("test").disabled=true;$("smsg").textContent="Testez…";try{await G.connect(own());if(G.markets)await G.bench(2);servers();$("smsg").textContent="Folosesc "+host(G.url)+"."}catch(e){$("smsg").textContent=e.message}$("test").disabled=false};
+$("test").onclick=async()=>{$("test").disabled=true;$("smsg").textContent="Testez…";try{const g=await prepare();await g.connect(own());await g.bench(2);servers();$("smsg").textContent="Folosesc "+host(g.url)+"."}catch(e){$("smsg").textContent=e.message}$("test").disabled=false};
 $("clear").onclick=()=>{hist=empty();saveHist();history_()};
-select(net);ro.observe($("chart"));
-tab(tabs.some(b=>b.dataset.v===get("arb-tab"))?get("arb-tab"):"scan");
+choices();select(net);ro.observe($("chart"));
+tab(tabs.some(b=>b.dataset.v===get("arb-tab"))?get("arb-tab"):"scan");data().then(choices).catch(()=>{});
 </script></body></html>
