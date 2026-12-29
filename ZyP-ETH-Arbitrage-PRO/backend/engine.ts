@@ -3,12 +3,13 @@ import { Analyzer } from "./ai-analyzer/analyzer.js";
 import type { Cache } from "./cache/redis.js";
 import type { Env } from "./config/env.js";
 import type { NetworkConfig } from "./config/network.js";
-import { defaultSettings, type Settings, settingsSchema } from "./config/settings.js";
+import { defaultSettings, type Settings, looserThan, settingsSchema } from "./config/settings.js";
 import type { Database } from "./db/database.js";
 import { Executor, revertData } from "./executor/executor.js";
 import { CONFIRMATION_PHRASE, type GateItem, liveChecklist } from "./executor/live-gate.js";
 import { buildRequest, opportunityId } from "./executor/request.js";
 import { GasEngine } from "./gas-engine/gas.js";
+import { auctionBid } from "./mev-protection/auction.js";
 import { assessMev, checkSequencerEndpoint } from "./mev-protection/mev.js";
 import { Metrics } from "./monitoring/metrics.js";
 import { verifyNetworkAddresses } from "./monitoring/addresses.js";
@@ -72,10 +73,10 @@ export class Engine {
     this.analyzer = new Analyzer(this.settings.executionLatencyMs);
     this.breaker = new CircuitBreaker(this.bus, () => this.settings.maxFailedTransactions);
     this.executor = new Executor({ env, net, provider: this.provider, lens: this.lens, gas: this.gas, oracle: this.oracle, db, cache, breaker: this.breaker, bus: this.bus, metrics: this.metrics, settings: () => this.settings, explorer: net.explorer });
-    this.analyzer.onClosed = (g) => { if (db.ok) void db.saveGap(g).catch((e) => logger.warn(errorText(e))); };
+    this.analyzer.onClosed = (g) => { if (db.ok) void db.saveGap(g, this.practice).catch((e) => logger.warn(errorText(e))); };
     this.infrastructureUsd = this.infrastructureShare(0);
     if (env.WS_RPC_URL && env.EXECUTION_MODE !== "TEST") this.heads = new HeadStream(env.WS_RPC_URL, () => this.wakeUp());
-    this.breaker.onChange = (s) => { if (db.ok) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
+    this.breaker.onChange = (s) => { if ((s.open || s.emergencyStop) && this.executor.mode === "LIVE") this.executor.mode = "SIMULATION"; if (db.ok && this.restored) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
     this.bus.on("system", (e) => void cache.publish("events", e)); // alte servicii pot asculta canalul zyp:events
     this.bus.on("opportunity", (o) => { if (!this.recent.includes(o)) { this.recent.unshift(o); this.recent.length = Math.min(this.recent.length, 200); } });
   }
@@ -84,12 +85,7 @@ export class Engine {
 
   // ---------- pornire si oprire ----------
   async start() {
-    if (this.db.ok) {
-      const saved = await this.db.getSetting<Settings>("settings"); if (saved) { const r = settingsSchema.safeParse(saved); if (r.success) this.settings = r.data; }
-      const b = await this.db.getSetting<any>("breaker"); if (b) this.breaker.restore(b);
-      this.analyzer.setHorizon(this.settings.executionLatencyMs); this.analyzer.load(await this.db.loadGaps());
-      await this.db.saveTokens(Object.values(this.net.tokens));
-    }
+    if (this.db.ok) await this.restore();
     if (this.env.EXECUTION_MODE === "TEST") {
       if (!(await Executor.isLocalFork(this.provider))) throw new Error("Modul TEST cere un fork local (Hardhat sau Anvil). Nodul configurat nu este unul.");
       this.executor.mode = "TEST";
@@ -108,14 +104,27 @@ export class Engine {
     this.every(60_000, () => this.refreshAave(), true);
     this.every(3_600_000, async () => { this.addressChecks = await verifyNetworkAddresses(this.provider, this.net); if (this.env.EXECUTION_MODE !== "TEST") this.sequencerEndpoint = await checkSequencerEndpoint(this.net); if (this.db.ok) await this.db.prune(); }, true);
     this.every(30_000, () => this.executor.refreshContract());
+    this.every(5_000, () => this.executor.recover()); // o tranzactie ramasa fara rezultat este cautata pana cand il are
     this.heads?.start(); void this.loop();
     void sleep(1_500).then(() => this.refreshRows()).catch((e) => logger.warn(errorText(e))); // tabelul apare imediat dupa prima scanare
     logger.info({ fonduri: this.pools.length, mod: this.mode, servere: this.provider.endpoints.length }, "motor pornit");
     this.bus.notify("BOT_STARTED", "info", `Bot pornit în modul ${this.mode}, ${this.pools.length} fonduri urmărite`);
   }
+  /** Setarile, opririle si istoricul analizatorului. Daca baza de date porneste mai greu decat motorul, se citesc cand apare; pana atunci nu se executa nimic. */
+  private restored = false; private changed = false;
+  private async restore() {
+    await this.db.migrate(); const saved = settingsSchema.safeParse(await this.db.getSetting<Settings>("settings")), b = await this.db.getSetting<any>("breaker");
+    if (saved.success && !this.changed) this.settings = saved.data; else if (this.changed) await this.db.putSetting("settings", this.settings, "sistem");
+    const stopped = this.breaker.blocked; if (b && !stopped) this.breaker.restore(b); // o oprire facuta intre timp ramane
+    this.analyzer.setHorizon(this.settings.executionLatencyMs); this.analyzer.load(await this.db.loadGaps(this.practice)); await this.db.saveTokens(Object.values(this.net.tokens));
+    this.restored = true; if (stopped) await this.db.putSetting("breaker", this.breaker.state(), "sistem");
+  }
+  /** Retea de proba: ce se intampla aici nu spune nimic despre concurenta de pe piata reala. */
+  private get practice() { return this.env.EXECUTION_MODE === "TEST"; }
+
   async stop() {
-    this.stopping = true; this.running = false; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
-    for (let i = 0; i < 240 && this.executor.pending > 0; i++) await sleep(250); // o tranzactie trimisa isi primeste rezultatul; altfel il cautam la pornire
+    this.stopping = true; this.running = false; this.executor.closed = true; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
+    for (let i = 0; i < 240 && this.executor.working; i++) await sleep(250); // o tranzactie trimisa isi primeste rezultatul; altfel il cautam la pornire
     this.bus.notify("BOT_STOPPED", "info", `Bot oprit după ${this.scans} scanări`);
     await sleep(300);
   }
@@ -150,10 +159,9 @@ export class Engine {
   }
 
   async scan() {
-    const pools = this.pools, calls = pools.map(stateCalls), { blockNumber, results } = await this.multicall.read(calls.flat());
-    this.scans++; this.lastScanAt = Date.now(); this.metrics.inc("zyp_scans_total", "Scanări făcute");
-    if (blockNumber !== null && this.lastBlock !== null && blockNumber < this.lastBlock) return; // server ramas in urma
-    this.lastBlock = blockNumber;
+    const pools = this.pools, calls = pools.map(stateCalls), read = await this.newest(calls.flat());
+    this.scans++; this.metrics.inc("zyp_scans_total", "Scanări făcute"); if (!read) return;
+    const { blockNumber, results } = read; this.lastScanAt = Date.now(); this.lastBlock = blockNumber;
     const raw = results.join(), now = Date.now();
     if (raw !== this.lastRaw) {
       this.lastRaw = raw; this.changes++;
@@ -176,6 +184,19 @@ export class Engine {
     this.deciding = true;
     void this.decide(good, blockNumber).catch((x) => logger.warn(errorText(x))).finally(() => { this.deciding = false; });
   }
+  /**
+   * Arbitrum face un bloc la 250 ms. Daca numarul blocului sta pe loc sau scade la trei citiri la rand, serverul a ramas probabil in urma:
+   * intrebam altul si il credem pe cel mai nou. Zece citiri la rand sub numarul retinut inseamna ca numarul retinut era gresit.
+   */
+  private async newest(calls: Parameters<Multicall["read"]>[0]) {
+    let r = await this.multicall.read(calls); const last = this.lastBlock; if (r.blockNumber === null || last === null || r.blockNumber > last) { this.standing = 0; return r; }
+    if (++this.standing % 3 === 0 && this.provider.endpoints.length > 1) {
+      const other = await this.multicall.read(calls, "latest", r.host).catch(() => null);
+      if (other && (other.blockNumber ?? 0) > r.blockNumber!) { this.provider.setAside(r.host, `a rămas la blocul ${r.blockNumber}`); r = other; }
+    }
+    return r.blockNumber! >= last || this.standing >= 10 ? r : null;
+  }
+  private standing = 0;
   private gapKey(e: RouteEstimate) { return e.route.legs.map((l) => l.pool.id).sort().join(); }
 
   /** Trasee diferite pot folosi aceeasi diferenta de pret, deci se alege unul singur: cel cu profitul net cel mai mare. */
@@ -187,7 +208,7 @@ export class Engine {
       if (fresh && this.db.ok) await this.db.setOpportunityStatus(o.id, o.status, o.timeline).catch((x) => logger.warn(errorText(x)));
     }
     if (!best || (this.mode === "SIMULATION" && !best.fresh)) return; // in simulare, o diferenta care persista se numara o singura data
-    await this.executor.handle(best.o, best.minProfit);
+    await this.executor.handle(best.o);
     if (best.o.status === "CONFIRMED") this.cooldown.clear(); // preturile s-au schimbat: cautam din nou imediat
   }
   /** Pe un fork local ceasul retelei poate fi inaintea ceasului nostru; pe Arbitrum ajunge ora ultimului bloc. */
@@ -216,10 +237,12 @@ export class Engine {
   // ---------- o oportunitate, de la estimare la decizie ----------
   /** Costul lunar al serverului, impartit la tranzactiile reusite din ultimele 30 de zile (cel putin una pe zi). */
   private infrastructureShare(trades30: number) { return this.env.INFRASTRUCTURE_USD_PER_MONTH / Math.max(30, trades30); }
+  /** Oferta la licitatia pentru ordine, din ce ramane dupa toate celelalte costuri. */
+  private bid(netUsd: number, units: bigint, ethUsd: number) { const s = this.settings; return auctionBid({ surplusUsd: netUsd - s.minNetProfitUsd, shareBps: s.priorityFeeShareBps, maxUsd: s.maxPriorityFeeUsd, units, ethUsd }); }
   private maxLoan(symbol: string, usd: number) { return Math.min(this.settings.maxLoanUsd / usd, Number(this.net.loanAssets[symbol].maxLoan)); }
 
   /** Intoarce null daca, la schimburile reale, diferenta nu acopera nici macar comisionul Aave. fresh = nu a mai fost inregistrata. */
-  async process(e: RouteEstimate, blockNumber: number | null): Promise<{ o: Opportunity; minProfit: bigint; fresh: boolean } | null> {
+  async process(e: RouteEstimate, blockNumber: number | null): Promise<{ o: Opportunity; fresh: boolean } | null> {
     const detectedAt = Date.now(), { route } = e, asset = route.asset, usd = this.oracle.usd(asset.address), eth = this.oracle.eth;
     if (usd === null || eth === null) return null;
     const cap = this.maxLoan(asset.symbol, usd), sizes = [...new Set([0.2, 0.4, 0.6, 0.8, 1, 1.25].map((k) => fromNumber(Math.min(cap, e.optimalAmount * k), asset.decimals)))].filter((v) => v > 0n);
@@ -232,17 +255,18 @@ export class Engine {
     const c = this.executor.contractState?.adapters, adapters = c?.uniswap && c?.camelot ? { uniswap: c.uniswap, camelot: c.camelot } : ZERO_ADAPTERS;
     const floor = fromNumber(Number(this.net.loanAssets[asset.symbol].minProfit), asset.decimals), deadline = (await this.networkTime()) + s.txDeadlineSeconds;
     const request = (minProfit: bigint) => buildRequest({ id, route, amount, outs: q.outs, minProfit, deadline, slippageBps: s.maxSlippageBps, adapters });
-    const sim = await this.lens.simulate(route, request(1n), { maxSlippageBps: s.maxSlippageBps, maxPriceDeviationBps: this.net.limits.maxPriceDeviationBps });
-    const data = this.lens.contract.encodeFunctionData("execute", [request(floor)]), gas = await this.gas.estimate(this.executor.contract?.address ?? ZERO_ADAPTERS.uniswap, data, sim.gasUsed);
-    // profitul minim cerut in contract acopera si gasul: daca nu se atinge, tranzactia se anuleaza
-    const gasUsd = toNumber(gas.costWei, 18) * eth, wanted = fromNumber((s.minNetProfitUsd + gasUsd + this.infrastructureUsd) / usd, asset.decimals), minProfit = wanted > floor ? wanted : floor;
-    const today = this.db.ok ? await this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0, trades30: 0 }; this.infrastructureUsd = this.infrastructureShare(today.trades30);
-    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: minProfit, infrastructureUsd: this.infrastructureUsd });
+    const data = this.lens.contract.encodeFunctionData("execute", [request(floor)]), simulation = this.lens.simulate(route, request(1n), { maxSlippageBps: s.maxSlippageBps, maxPriceDeviationBps: this.net.limits.maxPriceDeviationBps });
+    const [sim, gas, today] = await Promise.all([simulation, this.gas.estimate(this.executor.contract?.address ?? ZERO_ADAPTERS.uniswap, data, simulation.then((x) => x.gasUsed)), this.db.ok ? this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0, trades30: 0 }]);
+    this.infrastructureUsd = this.infrastructureShare(today.trades30);
+    // profitul minim cerut in contract acopera gasul si oferta pentru ordine: daca nu se atinge, tranzactia se anuleaza
+    const gasUsd = toNumber(gas.costWei, 18) * eth, bid = this.bid(toNumber(bestNet, asset.decimals) * usd - gasUsd - this.infrastructureUsd, gas.units, eth), wanted = fromNumber((s.minNetProfitUsd + gasUsd + bid.usd + this.infrastructureUsd) / usd, asset.decimals);
+    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, bid, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: wanted > floor ? wanted : floor, infrastructureUsd: this.infrastructureUsd });
     if (costs.netProfitUsd < -0.5 * gasUsd) return null; // nu acopera nici jumatate din gas: zgomot, nu oportunitate
     const amountText = `${human(toNumber(amount, asset.decimals), asset.decimals === 6 ? 2 : 4)} ${asset.symbol}`, anomalies = route.legs.map((l) => this.anomalies.get(l.pool.id)?.text).filter((x): x is string => !!x);
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
     const loanUsd = toNumber(amount, asset.decimals) * usd;
-    const risk = assess({ mode: this.mode, settings: s, route, costs, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
+    const contractMinProfit = this.executor.contractState?.limits[asset.symbol]?.minProfit ?? floor;
+    const risk = assess({ mode: this.mode, settings: s, route, costs, contractMinProfit, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool)), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
     const mev = assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT);
     const o: Opportunity = { id, detectedAt, blockNumber: block, route, strategy: route.strategy, asset, amount, outs: q.outs, costs, risk, ai, status: risk.approved ? "APPROVED" : "REJECTED", mode: this.mode, timeline: [
       { step: "Detectată", at: detectedAt, ok: true, detail: `diferență de ${percent(e.marginBps, 3)} după taxele DEX` },
@@ -252,14 +276,14 @@ export class Engine {
     ] };
     const key = this.gapKey(e), signature = `${o.mode}|${o.status}|${risk.checks.filter((x) => !x.ok).map((x) => x.id).join()}`, before = this.known.get(key);
     const fresh = !before || before.signature !== signature || Math.abs(costs.netProfitUsd - before.netUsd) > 0.25 * Math.abs(before.netUsd) + 0.01;
-    if (!fresh && !(risk.approved && this.mode !== "SIMULATION")) return { o, minProfit, fresh };
+    if (!fresh && !(risk.approved && this.mode !== "SIMULATION")) return { o, fresh };
     this.known.set(key, { signature, netUsd: costs.netProfitUsd });
     this.bus.emit("opportunity", o);
     if (this.db.ok) await this.db.saveOpportunity(o, pathText(route), toNumber(q.premium, asset.decimals) * usd).catch((x) => logger.warn(errorText(x)));
     const info = { net: dollars(costs.netProfitUsd), suma: amountText, mod: this.mode, stare: o.status };
     if (costs.netProfitUsd >= s.highProfitUsd) this.bus.notify("HIGH_PROFIT_OPPORTUNITY", "info", `${pathText(route)}, bloc ${block}`, info); else if (costs.netProfitUsd > 0) this.bus.notify("OPPORTUNITY_DETECTED", "info", `${pathText(route)}, bloc ${block}`, info);
     if (!risk.approved) this.metrics.inc("zyp_opportunities_total", "Oportunități după rezultat", { status: "REJECTED", mode: this.mode });
-    return { o, minProfit, fresh: true };
+    return { o, fresh: true };
   }
 
   // ---------- tabelul pietei, cu cotatii exacte ----------
@@ -279,11 +303,11 @@ export class Engine {
     items.forEach(({ e, usd, amount }, i) => {
       const q = quotes[i], { route } = e, a = toNumber(amount, route.asset.decimals);
       if (!q.ok) { const why = `${pathText(route)}: ${q.reason}`; this.quoteFailures[why] = (this.quoteFailures[why] ?? 0) + 1; return; }
-      const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, gasUsd = toNumber((q.gasUsed + CONTRACT_OVERHEAD + 30_000n) * price, 18) * eth;
+      const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, units = q.gasUsed + CONTRACT_OVERHEAD + 30_000n, gasUsd = toNumber(units * price, 18) * eth;
       const curves = route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? legCurve(l, s) : null; }), impact = curves.every(Boolean) ? impactBps(curves.slice(1).reduce((c, m) => chain(c!, m!), curves[0])!, a) : null;
       const two = route.legs.length === 2, stable = route.asset.symbol !== "WETH", buy = two ? (stable ? a / outs[0] : outs[0] / final) : null, sell = two ? (stable ? final / outs[0] : outs[0] / a) : null;
-      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), net = gross - fee - gasUsd - this.infrastructureUsd;
-      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, dexes: route.legs.map((l) => l.pool.label), buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, infrastructureUsd: this.infrastructureUsd, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
+      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), beforeBid = gross - fee - gasUsd - this.infrastructureUsd, bidUsd = eth ? this.bid(beforeBid, units, eth).usd : 0, net = beforeBid - bidUsd;
+      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, dexes: route.legs.map((l) => l.pool.label), buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, priorityFeeUsd: bidUsd, flashLoanFeeUsd: fee, infrastructureUsd: this.infrastructureUsd, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
     });
     this.bus.emit("market"); await this.cache.put("market", this.marketRows(), 60);
   }
@@ -310,7 +334,8 @@ export class Engine {
   // ---------- sanatate si mostre ----------
   private down = new Set<string>();
   private async health() {
-    const [db, redis] = await Promise.all([this.db.ping(), this.cache.ping()]), scan = Date.now() - this.lastScanAt < 30_000 || Date.now() - this.startedAt < 60_000, rpc = this.provider.status().some((e) => e.ok);
+    const [db, redis] = await Promise.all([this.db.ping(), this.cache.ping()]); if (db && !this.restored) await this.restore().catch((e) => logger.warn(`baza de date: ${errorText(e)}`));
+    const scan = Date.now() - this.lastScanAt < 30_000 || Date.now() - this.startedAt < 60_000, rpc = this.provider.status().some((e) => e.ok);
     for (const [name, ok] of Object.entries({ PostgreSQL: db, Redis: redis, Scanner: scan, RPC: rpc })) {
       this.metrics.set("zyp_service_up", "1 = serviciul funcționează", ok ? 1 : 0, { service: name });
       if (!ok && !this.down.has(name)) { this.down.add(name); this.bus.notify("SERVICE_DOWN", "critical", `${name} nu răspunde`); }
@@ -334,40 +359,55 @@ export class Engine {
   async updateSettings(patch: unknown, actor: string): Promise<Settings> {
     const next = settingsSchema.parse({ ...this.settings, ...(patch as object) });
     if (this.mode === "LIVE") { // in LIVE limitele pot fi doar inasprite; relaxarea cere oprirea modului LIVE
-      const looser = (["maxLoanUsd", "maxSlippageBps", "maxPriceImpactBps", "maxDailyGasUsd", "maxDailyExposureUsd", "maxFailedTransactions", "maxGasPriceGwei", "maxOracleDeviationBps", "maxRiskScore"] as const).filter((k) => next[k] > this.settings[k]);
-      if (next.minNetProfitUsd < this.settings.minNetProfitUsd) looser.push("minNetProfitUsd" as never);
+      const looser = looserThan(next, this.settings);
       if (looser.length) throw new Error(`În modul LIVE limitele pot fi doar înăsprite: ${looser.join(", ")}`);
     }
-    this.settings = next; this.analyzer.setHorizon(next.executionLatencyMs);
+    this.settings = next; this.analyzer.setHorizon(next.executionLatencyMs); this.forget(); if (!this.restored) this.changed = true;
     if (this.db.ok) { await this.db.putSetting("settings", next, actor); await this.db.security(actor, "settings.update", true, patch); }
     return next;
   }
-  emergencyStop(actor: string) { this.breaker.stop(actor); if (this.executor.mode === "LIVE") this.executor.mode = "SIMULATION"; if (this.db.ok) void this.db.security(actor, "emergency.stop", true); }
-  resume(actor: string) { this.breaker.reset(actor); if (this.db.ok) void this.db.security(actor, "emergency.resume", true); }
+  /** Orice oprire, de urgenta sau automata, inchide si modul LIVE (vezi breaker.onChange). Dupa resume, LIVE se activeaza din nou cu toata lista. */
+  emergencyStop(actor: string) { this.activation++; this.breaker.stop(actor); this.forget(); if (this.db.ok) void this.db.security(actor, "emergency.stop", true); }
+  resume(actor: string) { this.breaker.reset(actor); this.forget(); if (this.db.ok) void this.db.security(actor, "emergency.resume", true); }
+
+  /** Lista pentru dashboard: oricine o poate cere, deci nu citeste reteaua mai des de o data la zece secunde. Orice actiune a administratorului o reimprospateaza. */
+  private listed: { at: number; items: Promise<GateItem[]> } | null = null;
+  private forget() { this.listed = null; }
+  currentChecklist(): Promise<GateItem[]> { if (!this.listed || Date.now() - this.listed.at > 10_000) { const items = this.checklist(); items.catch(() => this.forget()); this.listed = { at: Date.now(), items }; } return this.listed.items; }
 
   async checklist(): Promise<GateItem[]> {
     const w = this.executor.wallet, wallet = w ? { address: w.address, balanceWei: await this.provider.getBalance(w.address).catch(() => 0n) } : null;
-    return liveChecklist({ env: this.env, net: this.net, settings: this.settings, contract: await this.executor.refreshContract().catch(() => null), wallet, addressChecks: this.addressChecks, lastSimulation: this.lastSimulation, databaseOk: this.db.ok, cacheOk: this.cache.ok, blocked: this.breaker.blocked ? this.breaker.reason : null });
+    return liveChecklist({ env: this.env, net: this.net, settings: this.settings, contract: await this.executor.refreshContract().catch(() => null), wallet, addressChecks: this.addressChecks, lastSimulation: this.lastSimulation, localCopy: this.practice || (await Executor.isLocalFork(this.provider)), observations: this.analyzer.observations, databaseOk: this.db.ok && this.restored, cacheOk: this.cache.ok, blocked: this.breaker.blocked ? this.breaker.reason : null });
   }
 
   /** Simularea finala: cererea reala, prin contractul publicat, de la portofelul botului. Lipsa profitului este un raspuns bun: inseamna ca restul drumului functioneaza. */
   async finalSimulation() {
-    const c = await this.executor.refreshContract(), w = this.executor.wallet as Wallet | null, e = this.estimates[0];
-    const done = (ok: boolean, detail: string) => (this.lastSimulation = { ok, at: Date.now(), detail });
+    const c = await this.executor.refreshContract(), w = this.executor.wallet as Wallet | null, tried: string[] = [];
+    const done = (ok: boolean, detail: string) => { this.forget(); return (this.lastSimulation = { ok, at: Date.now(), detail }); };
     if (!c?.codeMatches || !w || !c.adapters.uniswap || !c.adapters.camelot) return done(false, "contractul sau portofelul nu este configurat");
-    if (!e) return done(false, "piața nu a fost citită încă");
-    const { route } = e, usd = this.oracle.usd(route.asset.address) ?? 1, amount = fromNumber(100 / usd, route.asset.decimals), [q] = await this.lens.quote([{ route, amount }]);
-    if (!q.ok) return done(false, q.reason ?? "cotația a eșuat");
-    const request = buildRequest({ id: opportunityId(route, amount, Date.now()), route, amount, outs: q.outs, minProfit: c.limits[route.asset.symbol].minProfit, deadline: (await this.networkTime()) + 60, slippageBps: this.settings.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
-    try { await this.provider.send("eth_call", [{ from: w.address, to: c.address, data: this.lens.contract.encodeFunctionData("execute", [request]) }, "latest"]); return done(true, "arbitraj reușit în simulare"); }
-    catch (x) { const reason = this.lens.explain(revertData(x)); return done(/^InsufficientProfit/.test(reason), /^InsufficientProfit/.test(reason) ? "împrumutul și schimburile funcționează; acum nu există profit" : reason); }
+    if (!this.estimates.length) return done(false, "piața nu a fost citită încă");
+    // numai trasee prin care am avea voie sa executam; daca unul nu merge din motive de piata, il incercam pe urmatorul
+    const allowed = this.estimates.filter((e) => e.route.legs.every((l) => l.pool.liquidityUsd >= this.settings.minPoolLiquidityUsd && this.settings.dexWhitelist.includes(l.pool.dex))).slice(0, 10);
+    for (const { route } of allowed) {
+      const usd = this.oracle.usd(route.asset.address) ?? 1, amount = fromNumber(100 / usd, route.asset.decimals), [q] = await this.lens.quote([{ route, amount }]);
+      if (!q.ok) { tried.push(q.reason ?? "cotația a eșuat"); continue; }
+      const request = buildRequest({ id: opportunityId(route, amount, Date.now()), route, amount, outs: q.outs, minProfit: c.limits[route.asset.symbol].minProfit, deadline: (await this.networkTime()) + 60, slippageBps: this.settings.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
+      try { await this.provider.send("eth_call", [{ from: w.address, to: c.address, data: this.lens.contract.encodeFunctionData("execute", [request]) }, "latest"]); return done(true, "arbitraj reușit în simulare"); }
+      catch (x) { const reason = this.lens.explain(revertData(x)); if (/^InsufficientProfit/.test(reason)) return done(true, "împrumutul și schimburile funcționează; acum nu există profit"); tried.push(reason || errorText(x)); }
+    }
+    return done(false, tried[0] ?? "niciun traseu cu lichiditate destulă");
   }
+  /** Fiecare oprire creste numarul: o activare inceputa inainte de ea nu mai are voie sa se termine. */
+  private activation = 0;
   async activateLive(phrase: string, actor: string): Promise<GateItem[]> {
-    await this.finalSimulation();
-    const items = await this.checklist(), bad = items.filter((i) => !i.ok), confirmed = phrase === CONFIRMATION_PHRASE;
-    if (this.db.ok) await this.db.security(actor, "live.activate", !bad.length && confirmed, { picate: bad.map((b) => b.id), confirmed });
+    const started = ++this.activation; await this.finalSimulation();
+    const items = await this.checklist(), confirmed = phrase === CONFIRMATION_PHRASE, failed = () => items.filter((i) => !i.ok);
+    if (this.db.ok) await this.db.security(actor, "live.activate", !failed().length && confirmed, { picate: failed().map((b) => b.id), confirmed });
+    if (this.breaker.blocked || started !== this.activation) Object.assign(items.find((i) => i.id === "breaker")!, { ok: false, detail: this.breaker.reason ?? "oprită cât rulau verificările" }); // oprirea apasata intre timp castiga
+    this.forget();
+    const bad = failed();
     if (bad.length || !confirmed) { this.bus.notify("SECURITY_ALERT", "warning", `Activarea LIVE a fost refuzată: ${confirmed ? bad.map((b) => b.label).join("; ") : "fraza de confirmare greșită"}`); return items; }
-    this.executor.mode = "LIVE"; this.bus.notify("SECURITY_ALERT", "critical", "Modul LIVE a fost activat din dashboard"); return items;
+    this.executor.mode = "LIVE"; void this.executor.prepare().catch((e) => logger.warn(errorText(e))); this.bus.notify("SECURITY_ALERT", "critical", "Modul LIVE a fost activat din dashboard"); return items;
   }
-  deactivateLive(actor: string) { this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continuă în simulare"); }
+  deactivateLive(actor: string) { this.activation++; this.forget(); this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continuă în simulare"); }
 }

@@ -5,9 +5,10 @@ import { useData } from "@/lib/data";
 import { DEX, EVENT, MODE, num, span } from "@/lib/format";
 
 interface Field { key: string; label: string; unit: string; scale?: number }
-const FIELDS: Field[] = [
+const ALL: Field[] = [
   { key: "minNetProfitUsd", label: "Profit net minim", unit: "$" }, { key: "maxLoanUsd", label: "Împrumut maxim", unit: "$" }, { key: "maxSlippageBps", label: "Slippage maxim", unit: "%", scale: 100 }, { key: "maxPriceImpactBps", label: "Impact maxim asupra prețului", unit: "%", scale: 100 },
   { key: "minPoolLiquidityUsd", label: "Lichiditate minimă a fondului", unit: "$" }, { key: "maxDailyGasUsd", label: "Buget de gas pe zi", unit: "$" }, { key: "maxDailyExposureUsd", label: "Expunere maximă pe zi", unit: "$" }, { key: "maxGasPriceGwei", label: "Preț maxim al gasului", unit: "gwei" },
+  { key: "priorityFeeShareBps", label: "Cât din câștig oferi pentru ordine", unit: "%", scale: 100 }, { key: "maxPriorityFeeUsd", label: "Oferta maximă pentru o tranzacție", unit: "$" },
   { key: "maxFailedTransactions", label: "Eșecuri la rând până la oprire", unit: "" }, { key: "maxPendingTransactions", label: "Tranzacții simultane", unit: "" }, { key: "maxOracleDeviationBps", label: "Abatere maximă față de Chainlink", unit: "%", scale: 100 }, { key: "opportunityTtlMs", label: "O oportunitate expiră după", unit: "ms" },
   { key: "txDeadlineSeconds", label: "Termenul tranzacției", unit: "s" }, { key: "maxRiskScore", label: "Scor de risc maxim", unit: "din 100" }, { key: "minExecutionProbability", label: "Șansa minimă de execuție", unit: "%", scale: 0.01 }, { key: "highProfitUsd", label: "Alertă de profit mare de la", unit: "$" },
 ];
@@ -16,7 +17,8 @@ type Message = { ok: boolean; text: string } | null;
 
 export default function Settings() {
   const d = useData(), { settings: s, overview: o } = d, [token, setToken] = useState(""), [draft, setDraft] = useState<Record<string, string>>({}), [message, setMessage] = useState<Message>(null), saved = useMemo(() => (s ? JSON.stringify(s.settings) : ""), [s]);
-  useEffect(() => { if (saved) { const v = JSON.parse(saved); setDraft(Object.fromEntries(FIELDS.map((f) => [f.key, shown(v, f)]))); } }, [saved]);
+  const FIELDS = useMemo(() => ALL.filter((f) => s && f.key in s.settings), [s]); // o rulare salvata mai veche poate sa nu aiba setarile noi
+  useEffect(() => { if (saved) { const v = JSON.parse(saved); setDraft(Object.fromEntries(FIELDS.map((f) => [f.key, shown(v, f)]))); } }, [saved, FIELDS]);
   if (!s) return <Empty title="Se încarcă setările">Setările vin direct din motor.</Empty>;
   const say = (r: { ok: boolean; data: any }, good: string) => setMessage({ ok: r.ok, text: r.ok ? good : r.data.issues ? r.data.issues.map((i: any) => `${FIELDS.find((f) => f.key === i.field)?.label ?? i.field}: valoarea este în afara limitelor permise`).join(". ") : r.data.error ?? "Nu a mers" });
   const put = async (patch: Record<string, unknown>, good: string) => say(await d.act("PUT", "/api/settings", patch), good);
@@ -64,7 +66,7 @@ function Choices({ title, list, chosen, name, admin, toggle }: { title: string; 
 }
 
 function Live({ say, setMessage }: { say: (r: { ok: boolean; data: any }, good: string) => void; setMessage: (m: Message) => void }) {
-  const d = useData(), { checklist: c, settings: s, overview: o } = d, [phrase, setPhrase] = useState(""); if (!s) return null;
+  const d = useData(), { checklist: c, settings: s, overview: o } = d, [phrase, setPhrase] = useState(""), [starting, setStarting] = useState(false); if (!s) return null;
   const missing = c?.items.filter((i) => !i.ok) ?? [], only = missing.length === 1 && missing[0].id === "simulation", ready = !missing.length || only;
   const block = (title: string, children: ReactNode) => <div className="mt-5 border-t border-line pt-4"><h3 className="font-semibold">{title}</h3>{children}</div>;
   return (
@@ -76,7 +78,7 @@ function Live({ say, setMessage }: { say: (r: { ok: boolean; data: any }, good: 
       {d.admin && c && s.mode !== "LIVE" && block("Pornește modul live", <>
         <div className="mt-3"><Button onClick={async () => { const r = await d.act("POST", "/api/live/simulate"); setMessage({ ok: r.ok && r.data.ok, text: `Simularea finală: ${r.data.detail ?? r.data.error}.` }); }}>Fă simularea finală</Button></div>
         <label className="mt-4 grid gap-1 text-[14px] text-soft">Ca să confirmi, scrie exact: {c.phrase}<input value={phrase} autoCapitalize="characters" autoComplete="off" onChange={(e) => setPhrase(e.target.value)} className="min-h-11 max-w-md rounded-md border border-line bg-ground px-3 text-ink" /></label>
-        <div className="mt-3"><Button tone="danger" disabled={phrase !== c.phrase || !ready} onClick={async () => { const r = await d.act("POST", "/api/live/activate", { phrase }), bad = (r.data.items ?? []).filter((x: any) => !x.ok).map((x: any) => x.label); setPhrase(""); setMessage(r.data.mode === "LIVE" ? { ok: true, text: "Modul live este pornit." } : { ok: false, text: bad.length ? `Refuzat. Nu trec: ${bad.join("; ")}` : r.data.error ?? "Refuzat." }); }}>Pornește modul live</Button></div>
+        <div className="mt-3"><Button tone="danger" disabled={phrase !== c.phrase || !ready || starting} onClick={async () => { setStarting(true); const r = await d.act("POST", "/api/live/activate", { phrase }).finally(() => setStarting(false)), bad = (r.data.items ?? []).filter((x: any) => !x.ok).map((x: any) => x.label); setPhrase(""); setMessage(r.data.mode === "LIVE" ? { ok: true, text: "Modul live este pornit." } : { ok: false, text: bad.length ? `Refuzat. Nu trec: ${bad.join("; ")}` : r.data.error ?? "Refuzat." }); }}>{starting ? "Se verifică" : "Pornește modul live"}</Button></div>
         {!ready && <p className="mt-2 text-[13px] text-dim">Butonul se activează când toate verificările trec.</p>}</>)}
       {d.admin && o && block("Oprire de urgență", <><p className="mt-1 text-[14px] text-soft">{o.breaker.emergencyStop || o.breaker.open ? `Execuția este oprită: ${o.breaker.reason ?? "oprire de urgență"}. Nu repornește singură.` : "Oprește imediat orice execuție. Rămâne așa până o repornești tu."}</p><div className="mt-3">{o.breaker.emergencyStop || o.breaker.open ? <Button tone="main" onClick={async () => say(await d.act("POST", "/api/resume"), "Execuția poate continua.")}>Repornește execuția</Button> : <Button tone="danger" onClick={async () => say(await d.act("POST", "/api/emergency-stop"), "Execuția este oprită.")}>Oprire de urgență</Button>}</div></>)}
     </Panel>

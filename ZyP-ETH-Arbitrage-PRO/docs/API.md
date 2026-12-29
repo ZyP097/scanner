@@ -6,7 +6,7 @@ Adresa de bază este cea a dashboardului (`/api/...`). Răspunsurile sunt JSON, 
 Authorization: Bearer <ADMIN_TOKEN>        sau        x-admin-token: <ADMIN_TOKEN>
 ```
 
-Limite: 300 de cereri pe minut la citire, 20 pe minut la acțiuni. Cheia portofelului nu apare în niciun răspuns.
+Limite: 300 de cereri pe minut la citire, 20 pe minut la acțiuni. Administratorul are numărătoarea lui, deci cererile altora nu îi pot bloca oprirea de urgență. Cheia portofelului nu apare în niciun răspuns.
 
 ## Citire
 
@@ -22,7 +22,7 @@ Limite: 300 de cereri pe minut la citire, 20 pe minut la acțiuni. Cheia portofe
 | `GET /api/pools` | Fondurile urmărite: adresă, lichiditate, volum, abatere față de Chainlink |
 | `GET /api/events?limit=100` | Evenimentele și alertele |
 | `GET /api/settings` | Setările, modul curent, starea notificărilor |
-| `GET /api/live/checklist` | Verificările cerute pentru LIVE, cu starea fiecăreia |
+| `GET /api/live/checklist` | Verificările cerute pentru LIVE, cu starea fiecăreia; reîmprospătate cel mult o dată la 10 secunde |
 | `GET /metrics` | Metrici Prometheus; accesibile numai din rețeaua internă |
 
 `WS /ws` trimite la fiecare 2 secunde `{ type: "state", overview, market, opportunities }`.
@@ -35,7 +35,7 @@ Limite: 300 de cereri pe minut la citire, 20 pe minut la acțiuni. Cheia portofe
 | `buyPrice`, `sellPrice` | Prețul efectiv la fiecare schimb; `null` la trasee cu mai mult de două schimburi |
 | `differenceBps` | Ce rămâne după taxele DEX și impact, în puncte de bază (1 = 0,01%) |
 | `amount`, `assetSymbol` | Suma împrumutată la care s-a calculat |
-| `flashLoanFeeUsd`, `estimatedGasUsd`, `infrastructureUsd` | Costurile scăzute |
+| `flashLoanFeeUsd`, `estimatedGasUsd`, `priorityFeeUsd`, `infrastructureUsd` | Costurile scăzute; `priorityFeeUsd` este oferta pentru ordine |
 | `netProfitUsd`, `netBps` | Rezultatul final, în dolari și raportat la sumă |
 | `volumeUsd` | Volumul pe 24 h al fondului mai mic, din DexScreener; `null` dacă lipsește |
 | `status` | `PROFITABILA`, `SUB PRAG` sau `SUB COST` |
@@ -44,7 +44,7 @@ Limite: 300 de cereri pe minut la citire, 20 pe minut la acțiuni. Cheia portofe
 
 Oportunitate: `REJECTED` (o verificare a picat), `SIMULATED` (a trecut tot, dar suntem în simulare), `EXPIRED` (a dispărut sau alt traseu era mai bun), `SUBMITTED`, `CONFIRMED`, `FAILED`.
 
-Tranzacție: `PENDING`, `SUCCESS`, `REVERTED` (anulată în rețea, s-a pierdut gasul), `DROPPED` (nu a mai ajuns într-un bloc).
+Tranzacție: `PENDING`, `SUCCESS`, `REVERTED` (anulată în rețea, s-a pierdut gasul consumat), `DROPPED` (trimisă, dar negăsită într-un bloc; mai este căutată o oră), `CANCELLED` (oprită înainte să plece).
 
 ## Acțiuni
 

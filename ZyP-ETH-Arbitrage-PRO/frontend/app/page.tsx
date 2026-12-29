@@ -21,7 +21,7 @@ export default function Now() {
           {best ? (<>
             <h1>{best.status === "PROFITABILA" ? (past ? "Un traseu trecea de prag" : "Un traseu trece de pragul tău") : best.status === "SUB PRAG" ? (past ? "Un traseu ieșea pe plus, dar prea puțin" : "Un traseu iese pe plus, dar prea puțin") : past ? "Niciun traseu nu acoperea costurile" : "Niciun traseu nu acoperă costurile"}</h1>
             <p className="mt-1.5 text-soft">{past ? `La ultima rulare, ${stamp(best.updatedAt)}, cel mai bun era` : "Cel mai bun acum:"} {best.path}. Sumă împrumutată: {amount(best.amount, best.assetSymbol)}. Strategie: {STRATEGY[best.strategy]?.toLowerCase() ?? best.strategy}.</p>
-            <div className="mt-6"><Ruler gross={best.grossProfitUsd} loanFee={best.flashLoanFeeUsd} gas={best.estimatedGasUsd ?? 0} server={best.infrastructureUsd} net={best.netProfitUsd} /></div>
+            <div className="mt-6"><Ruler gross={best.grossProfitUsd} loanFee={best.flashLoanFeeUsd} gas={best.estimatedGasUsd ?? 0} bid={best.priorityFeeUsd} server={best.infrastructureUsd} net={best.netProfitUsd} /></div>
             <Link href="/scanner" className="mt-2 inline-flex min-h-11 items-center text-[14px] text-cyan underline-offset-4 hover:underline">Vezi toate traseele comparate</Link>
           </>) : (<><h1>Piața se citește</h1><p className="mt-2 text-soft">Primele cotații exacte apar în câteva secunde de la pornire.</p></>)}
         </Panel>

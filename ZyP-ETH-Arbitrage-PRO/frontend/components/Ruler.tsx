@@ -5,17 +5,18 @@ import { usd } from "@/lib/format";
  * Rigla de prag: ce ramane dintr-o diferenta de pret dupa fiecare cost, pe aceeasi scara, cu linia de zero mereu vizibila.
  * Se citeste de sus in jos, ca o scadere.
  */
-export function Ruler({ gross, loanFee, gas, server = 0, net }: { gross: number; loanFee: number; gas: number; server?: number; net: number }) {
+export function Ruler({ gross, loanFee, gas, bid = 0, server = 0, net }: { gross: number; loanFee: number; gas: number; bid?: number; server?: number; net: number }) {
   const steps = [
     { label: "Diferența de preț, după taxele DEX", from: 0, to: gross, value: gross, color: gross >= 0 ? "bg-cyan" : "bg-loss" },
     { label: "Comisionul Aave", from: gross, to: gross - loanFee, value: -loanFee, color: "bg-violet-ink" },
     { label: "Gasul", from: gross - loanFee, to: gross - loanFee - gas, value: -gas, color: "bg-dim" },
-    ...(server > 0 ? [{ label: "Partea serverului", from: gross - loanFee - gas, to: gross - loanFee - gas - server, value: -server, color: "bg-dim" }] : []),
+    ...(bid > 0 ? [{ label: "Oferta pentru ordine", from: gross - loanFee - gas, to: gross - loanFee - gas - bid, value: -bid, color: "bg-violet-ink" }] : []),
+    ...(server > 0 ? [{ label: "Partea serverului", from: gross - loanFee - gas - bid, to: gross - loanFee - gas - bid - server, value: -server, color: "bg-dim" }] : []),
     { label: net >= 0 ? "Rămâne" : "Lipsește", from: 0, to: net, value: net, color: net >= 0 ? "bg-gain" : "bg-loss" },
   ];
   const ends = steps.flatMap((s) => [s.from, s.to]), lo = Math.min(0, ...ends), hi = Math.max(0, ...ends), pad = (hi - lo || 1) * 0.04, x = (v: number) => ((v - lo + pad) / (hi - lo + 2 * pad)) * 100;
   return (
-    <div role="img" aria-label={`Diferență ${usd(gross)}, comision Aave ${usd(loanFee)}, gas ${usd(gas)}, rezultat net ${usd(net)}`}>
+    <div role="img" aria-label={`Diferență ${usd(gross)}, comision Aave ${usd(loanFee)}, gas ${usd(gas)}${bid > 0 ? `, oferta pentru ordine ${usd(bid)}` : ""}, rezultat net ${usd(net)}`}>
       <div className="grid gap-y-3">
         {steps.map((s, i) => { const last = i === steps.length - 1; return (
           <div key={s.label} className={last ? "border-t border-line pt-3" : ""}>

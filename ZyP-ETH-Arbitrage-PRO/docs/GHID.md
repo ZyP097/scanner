@@ -6,7 +6,7 @@ Eticheta violet de sus arată modul: **Simulare**, **Test pe rețea locală** sa
 
 ## Acum
 
-**Rigla** arată ce rămâne din cea mai bună diferență de preț, cost după cost: diferența, comisionul Aave, gasul și rezultatul. Linia albă este zero. Dacă ultima bară este la stânga ei, traseul ar fi pierdut bani.
+**Rigla** arată ce rămâne din cea mai bună diferență de preț, cost după cost: diferența, comisionul Aave, gasul, oferta pentru ordine și rezultatul. Linia albă este zero. Dacă ultima bară este la stânga ei, traseul ar fi pierdut bani.
 
 **Bani reali** arată numai tranzacțiile live confirmate. **Starea sistemului** arată fiecare serviciu. „Strânge date” la analizatorul AI este normal la început.
 
@@ -45,6 +45,10 @@ Nu poate schimba setări, limite sau cod și nu are acces la bani.
 ## Setări
 
 Fără token vezi totul, dar nu poți schimba nimic. Cu tokenul de administrator (`ADMIN_TOKEN` de pe server) poți schimba limitele, tokenurile și DEX-urile permise, alertele și modul live. Tokenul rămâne numai în memoria paginii: la reîncărcare îl scrii din nou.
+
+**Oferta pentru ordine.** Pe Arbitrum trece primul cine plătește mai mult. „Cât din câștig oferi pentru ordine” este partea din câștigul de peste profitul minim pe care o dă botul ca să fie primul, iar „Oferta maximă pentru o tranzacție” este plafonul ei. O ofertă mai mare câștigă mai des, dar lasă mai puțin. O tranzacție care ajunge a doua se anulează și pierde o mică parte din ea.
+
+Cât timp modul live este pornit, nicio limită nu se poate relaxa: întâi oprești modul live.
 
 **Oprire de urgență** apare și sus, pe orice pagină, cât timp ești administrator. Oprirea rămâne până repornești tu execuția.
 

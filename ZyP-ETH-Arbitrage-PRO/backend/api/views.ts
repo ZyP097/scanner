@@ -43,6 +43,6 @@ export function transactionRow(r: any, decimals: (symbol: string) => number, exp
   const d = decimals(r.asset), n = (v: any) => (v === null ? null : toNumber(BigInt(v), d));
   return {
     hash: r.hash, submittedAt: +r.submitted_at, confirmedAt: r.confirmed_at ? +r.confirmed_at : null, mode: r.mode, network: r.network, path: r.path, asset: r.asset, amount: n(r.amount), loanFee: n(r.loan_fee), gasUsed: r.gas_used === null ? null : Number(r.gas_used), gasPriceGwei: r.gas_price === null ? null : Number(r.gas_price) / 1e9,
-    gasUsd: r.gas_usd, grossProfitUsd: r.gross_profit_usd, netProfitUsd: r.net_profit_usd, status: r.status, blockNumber: r.block_number === null ? null : Number(r.block_number), balanceVerified: r.balance_verified, error: r.error, link: r.mode === "LIVE" ? `${explorer}/tx/${r.hash}` : null,
+    gasUsd: r.gas_usd, priorityFeeUsd: r.priority_fee_usd, grossProfitUsd: r.gross_profit_usd, netProfitUsd: r.net_profit_usd, status: r.status, blockNumber: r.block_number === null ? null : Number(r.block_number), balanceVerified: r.balance_verified, error: r.error, link: r.mode === "LIVE" ? `${explorer}/tx/${r.hash}` : null,
   };
 }

@@ -55,7 +55,8 @@ Contractul pornește **oprit** și niciun script nu îl deschide. `unpause()` r�
 | --- | --- | --- |
 | Împrumut maxim | 50 WETH sau 75.000 USDC | 25.000 $ |
 | Volum pe zi | 500 WETH sau 750.000 USDC | 250.000 $ |
-| Profit minim | 0,0005 WETH sau 0,75 USDC | 0,50 $ după toate costurile |
+| Profit minim | 0,0005 WETH sau 0,75 USDC, înainte de gas | 0,50 $ după toate costurile. Motorul le respectă pe amândouă |
+| Oferta pentru ordine | – | jumătate din câștigul de peste minim, cel mult 2 $ |
 | Slippage | 0,5%, cel mult 2% | 0,5% |
 | Abatere față de Chainlink | 2%, cel mult 10% | 2% |
 
@@ -65,4 +66,4 @@ Limitele din contract se schimbă din `config/arbitrum.json`, înainte de `confi
 
 `RPC_URLS` acceptă mai multe adrese. Cele publice, puse implicit, sunt bune pentru simulare, dar răspund uneori cu „prea multe cereri”. Pentru LIVE folosește un furnizor plătit, cu WebSocket în `WS_RPC_URL`.
 
-În LIVE, tranzacția pleacă și direct la sequencerul Arbitrum (`USE_SEQUENCER_ENDPOINT=true`), fără să aștepte furnizorul RPC. Asta nu garantează ordinea: alt bot poate ajunge primul, caz în care tranzacția se anulează și costă doar gasul.
+În LIVE, tranzacția pleacă și direct la sequencerul Arbitrum (`USE_SEQUENCER_ENDPOINT=true`), fără să aștepte furnizorul RPC. Asta nu garantează ordinea: pe Arbitrum trece primul cine oferă mai mult pe unitatea de gas ([cum funcționează](ARHITECTURA.md#cine-trece-primul)). Dacă alt bot ajunge primul, tranzacția se anulează și costă gasul consumat până acolo, cu partea lui din ofertă.

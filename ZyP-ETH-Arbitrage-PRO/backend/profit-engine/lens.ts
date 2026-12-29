@@ -12,7 +12,9 @@ export const legData = (l: Leg) => (l.pool.dex === "UNISWAP_V3" ? coder.encode([
 export interface ExactQuote { ok: boolean; premium: bigint; gasUsed: bigint; outs: bigint[]; reason: string | null }
 export interface SimulatedExecution { ok: boolean; profit: bigint; gasUsed: bigint; reason: string | null }
 export interface StepRequest { adapter: string; tokenIn: string; tokenOut: string; quotedOut: bigint; minOut: bigint; data: string }
-export interface ExecuteRequest { opportunityId: string; asset: string; amount: bigint; minProfit: bigint; deadline: number; steps: StepRequest[] }
+/** Intre ce limite trebuie sa fie pretul unui fond ca tranzactia sa mai aiba rost (contracts/interfaces/IPoolPrice.sol). */
+export interface GuardRequest { pool: string; kind: 0 | 1 | 2; min: bigint; max: bigint }
+export interface ExecuteRequest { opportunityId: string; asset: string; amount: bigint; minProfit: bigint; deadline: number; steps: StepRequest[]; guards: GuardRequest[] }
 
 /** Ruleaza contractele proiectului pe starea reala a retelei, fara deployment (vezi contracts/lens/SimulationLens.sol). */
 export class Lens {

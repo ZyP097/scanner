@@ -17,7 +17,7 @@ export class GasEngine {
 
   async gasPrice(maxAgeMs = 2_000): Promise<bigint> {
     if (Date.now() - this.at > maxAgeMs) {
-      // Arbitrum nu foloseste bacsisuri: se plateste exact baseFeePerGas al blocului
+      // pretul de baza al blocului; oferta pentru ordine se adauga separat (mev-protection/auction.ts)
       const block = await this.provider.send("eth_getBlockByNumber", ["latest", false]);
       this.price = BigInt(block.baseFeePerGas ?? (await this.provider.send("eth_gasPrice", []))); this.blockTime = Number(block.timestamp); this.at = Date.now();
     }
@@ -39,9 +39,9 @@ export class GasEngine {
     return 21_000n + BigInt(zero * 4 + other * 16);
   }
 
-  /** executionGas este masurat de simulator, in interiorul contractului. */
-  async estimate(to: string, data: string, executionGas: bigint): Promise<GasEstimate> {
-    const [priceWei, l1Units] = await Promise.all([this.gasPrice(), this.l1Units(to, data)]);
+  /** execution este gasul masurat de simulator, in interiorul contractului; simularea poate rula in acelasi timp cu celelalte citiri. */
+  async estimate(to: string, data: string, execution: bigint | Promise<bigint>): Promise<GasEstimate> {
+    const [priceWei, l1Units, executionGas] = await Promise.all([this.gasPrice(), this.l1Units(to, data), execution]);
     const units = executionGas + GasEngine.intrinsic(data) + l1Units;
     return { units, l1Units, priceWei, costWei: units * priceWei, source: "baseFeePerGas și NodeInterface.gasEstimateL1Component" };
   }

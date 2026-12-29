@@ -23,12 +23,22 @@ flowchart LR
 1. **Citire.** Scannerul citește starea tuturor fondurilor într-un singur apel (Multicall3), la fiecare 400 ms sau la fiecare bloc, dacă există `WS_RPC_URL`.
 2. **Căutare.** Compară toate traseele închise cu 2, 3 și 4 schimburi care pornesc din WETH sau USDC și calculează suma optimă cu o formulă exactă pentru prețul curent.
 3. **Cotație exactă.** Formula doar propune. Pentru cele mai bune trei trasee, motorul rulează schimburile reale prin contractul nostru, cu `eth_call` pe starea rețelei, la șase mărimi diferite. Contractul nu trebuie publicat pentru asta: codul lui este împrumutat pe durata apelului (`contracts/lens/SimulationLens.sol`).
-4. **Costuri.** Profit net = suma finală − împrumut − comision Aave − gas (inclusiv partea plătită către Ethereum) − partea serverului. Taxele DEX și impactul asupra prețului sunt deja în suma finală, fiindcă schimburile sunt reale.
+4. **Costuri.** Profit net = suma finală − împrumut − comision Aave − gas (inclusiv partea plătită către Ethereum) − oferta pentru ordine − partea serverului. Taxele DEX și impactul asupra prețului sunt deja în suma finală, fiindcă schimburile sunt reale.
 5. **Analiză.** Modelul statistic spune ce șansă are diferența să mai existe după timpul de execuție, dacă are destule observații.
-6. **Risc.** 20 de verificări și un scor de la 0 la 100. O singură verificare picată respinge oportunitatea.
+6. **Risc.** 22 de verificări și un scor de la 0 la 100. O singură verificare picată respinge oportunitatea.
 7. **Decizie.** În SIMULATION drumul se oprește aici și rezultatul este notat ca simulare.
-8. **Execuție** (TEST sau LIVE). Executorul verifică din nou contractul, prețurile, simularea exactă și costul, notează tranzacția în baza de date, apoi o trimite.
-9. **Confirmare.** Rezultatul vine din receipt, din evenimentul contractului și din soldul trezoreriei înainte și după bloc. Un răspuns cu eroare al serverului RPC nu este crezut pe cuvânt: tranzacția este căutată în rețea după hash.
+8. **Execuție** (TEST sau LIVE). Executorul citește deodată prețurile, gasul, soldul și bugetul, rulează prin contractul publicat exact cererea pe care o va semna, calculează oferta pentru ordine, notează tranzacția în baza de date, apoi o trimite. O oprire apăsată între timp sau o oportunitate prea veche opresc trimiterea și în ultima clipă.
+9. **Confirmare.** Rezultatul vine din receipt, din evenimentul contractului și din soldul trezoreriei înainte și după bloc. Un singur server RPC nu este crezut pe cuvânt: un răspuns cu eroare se verifică după hash, iar un receipt contează numai dacă blocul lui există și la alt server.
+
+## Cine trece primul
+
+Din 23 septembrie 2026, Arbitrum One [ordonează tranzacțiile după prima oferită](https://docs.arbitrum.io/how-arbitrum-works/priority-gas-auction/pga) pe unitatea de gas, în runde de 125 ms; la prime egale contează ora sosirii. Cine nu oferă nimic trece după toți cei care oferă. De aceea:
+
+- motorul oferă o parte din câștigul care rămâne peste profitul net minim, implicit jumătate, cel mult 2 $. Ambele se schimbă din Setări;
+- oferta este scăzută din profitul estimat, deci și simularea o socotește;
+- profitul minim cerut contractului acoperă gasul și oferta: dacă nu se atinge, tranzacția se anulează;
+- oferta se plătește și la o tranzacție anulată, pe gasul consumat până acolo. Contractul verifică întâi dacă prețurile fondurilor sunt cele din simulare și se oprește înainte de împrumut: în testele cu fondurile originale, o încercare pierdută a costat 44.000 de gas în loc de 419.000;
+- riscul cere ca încercarea să merite în medie, cu tot cu cele pierdute.
 
 ## Contractele
 
@@ -53,7 +63,7 @@ Contractul este compus prin moștenire dintr-un singur bloc publicat: mai puțin
 | `profit-engine/`, `gas-engine/` | Cotații exacte, simulare completă, costuri |
 | `ai-analyzer/` | Regresie logistică pe diferențele observate, cu verificare pe date noi |
 | `risk-manager/` | Verificările, scorul, siguranța automată |
-| `executor/`, `mev-protection/` | Trimiterea, confirmarea, lista de activare LIVE, trimiterea directă la sequencer |
+| `executor/`, `mev-protection/` | Trimiterea, confirmarea, lista de activare LIVE, oferta pentru ordine, trimiterea directă la sequencer |
 | `db/`, `cache/` | Istoric, buget zilnic, blocarea dublurilor |
 | `api/`, `monitoring/` | API, WebSocket, metrici Prometheus, alerte |
 
@@ -76,4 +86,5 @@ Adresele, tokenurile și limitele stau într-un singur fișier, iar motorul cite
 - **Fonduri aproape goale.** Un fond fără lichiditate în jurul prețului curent poate arăta diferențe uriașe pe hârtie. Traseele sunt ordonate după folosul în dolari, nu după procent, iar asemenea fonduri ajung la coada listei.
 - **Diferențele mici rămân deschise mult timp**, fiindcă nu le vrea nimeni. De aceea analizatorul învață numai din cele care ar lăsa măcar jumătate de cent după comisionul Aave; altfel ar supraestima șansele celor adevărate.
 - **Redis este obligatoriu pentru execuție.** Fără el nu putem garanta că aceeași oportunitate nu este trimisă de două ori, deci nu executăm.
-- **Fără date nu înseamnă da.** În LIVE, o probabilitate necunoscută respinge oportunitatea. În simulare este doar notată.
+- **Fără date nu înseamnă da.** În LIVE, o probabilitate necunoscută respinge oportunitatea, iar sub 20 de diferențe observate LIVE nici nu pornește. În simulare este doar notată. Ce se vede pe o rețea de probă nu intră în aceste date.
+- **Contractul are aceeași amprentă pe orice calculator.** Codul este compilat fără amprenta metadatelor: altfel ea se schimba când se schimba un test, iar motorul din Docker refuza chiar contractul publicat.

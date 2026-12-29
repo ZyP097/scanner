@@ -4,12 +4,15 @@ import { z } from "zod";
 const list = z.string().transform((v) => v.split(",").map((x) => x.trim()).filter(Boolean));
 const flag = z.enum(["true", "false"]).transform((v) => v === "true");
 const optional = z.string().trim().transform((v) => v || undefined).optional();
+// mesajele de eroare ajung in loguri, deci spun ce este gresit fara sa repete valoarea
+const urls = (scheme: RegExp, example: string) => (list: string[], c: z.RefinementCtx) => list.forEach((u, i) => { if (!scheme.test(u) || !URL.canParse(u)) c.addIssue({ code: "custom", message: `adresa nr. ${i + 1} trebuie să înceapă cu ${example}` }); });
+const address = optional.refine((v) => !v || /^0x[0-9a-fA-F]{40}$/.test(v), "nu are forma unei adrese (0x și 40 de cifre hexazecimale)");
 
 const schema = z.object({
   NETWORK: z.string().default("arbitrum"),
   EXECUTION_MODE: z.enum(["SIMULATION", "TEST", "LIVE"]).default("SIMULATION"),
-  RPC_URLS: list.default(["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org", "https://arbitrum-one.public.blastapi.io", "https://arbitrum-one-public.nodies.app"]),
-  WS_RPC_URL: optional,
+  RPC_URLS: list.superRefine(urls(/^https?:\/\//, "https://")).default(["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org", "https://arbitrum-one.public.blastapi.io", "https://arbitrum-one-public.nodies.app"]),
+  WS_RPC_URL: optional.superRefine((v, c) => { if (v) urls(/^wss?:\/\//, "wss://")([v], c); }),
   TEST_RPC_URL: z.string().default("http://127.0.0.1:8545"),
   DATABASE_URL: z.string().default("postgres://zyp:zyp@127.0.0.1:5432/zyp"),
   REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
@@ -17,8 +20,9 @@ const schema = z.object({
   API_PORT: z.coerce.number().int().default(4000),
   CORS_ORIGINS: list.default(["http://localhost:3000"]),
   ADMIN_TOKEN: optional, // fara el, dashboardul este doar pentru citire
-  CONTRACT_ADDRESS: optional,
-  EXECUTOR_PRIVATE_KEY: optional, // numai pe server, numai pentru TEST sau LIVE
+  CONTRACT_ADDRESS: address,
+  TREASURY_ADDRESS: address, // unde trebuie sa ajunga profitul; in LIVE contractul trebuie sa spuna acelasi lucru
+  EXECUTOR_PRIVATE_KEY: optional.refine((v) => !v || /^(0x)?[0-9a-fA-F]{64}$/.test(v), "nu are forma unei chei (0x și 64 de cifre hexazecimale); valoarea nu este afișată"), // numai pe server, numai pentru TEST sau LIVE
   LIVE_TRADING_ALLOWED: flag.default(false), // al doilea lacat, pus de cine administreaza serverul
   AUDIT_REPORT_URL: optional,
   AUDIT_CODEHASH: optional, // codul exact care a fost auditat

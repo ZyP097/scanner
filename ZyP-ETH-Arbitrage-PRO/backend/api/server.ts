@@ -16,9 +16,12 @@ const logger = log("api"), digest = (v: string) => createHash("sha256").update(v
 
 /** Citirea este libera; orice actiune cere tokenul de administrator. Cheia portofelului nu este expusa nicaieri. */
 export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false, bodyLimit: 32_768, trustProxy: false }), decimals = (s: string) => e.net.tokens[s]?.decimals ?? 18;
+  const app = Fastify({ logger: false, bodyLimit: 32_768, trustProxy: ["loopback", "uniquelocal"] /* proxy-ul din Docker; asa vedem adresa adevarata a vizitatorului */ }), decimals = (s: string) => e.net.tokens[s]?.decimals ?? 18;
   await app.register(cors, { origin: e.env.CORS_ORIGINS, methods: ["GET", "PUT", "POST"] });
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  // x-admin-token: pentru dashboardul aflat in spatele unei parole de site, care ocupa antetul Authorization
+  const known = (r: FastifyRequest) => { const other = r.headers["x-admin-token"], given = (typeof other === "string" ? other : "") || /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] || ""; return !!e.env.ADMIN_TOKEN && !!given && timingSafeEqual(digest(given), digest(e.env.ADMIN_TOKEN)); };
+  // administratorul are numaratoarea lui: cererile altora nu-i pot bloca oprirea de urgenta, nici de la aceeasi adresa
+  await app.register(rateLimit, { max: 300, timeWindow: "1 minute", keyGenerator: (r) => (known(r) ? "administrator" : r.ip) });
   await app.register(websocket, { options: { maxPayload: 1_024 } });
   app.addHook("onSend", async (_r, reply) => { reply.header("x-content-type-options", "nosniff").header("referrer-policy", "no-referrer").header("cache-control", "no-store"); });
   app.setErrorHandler((err, _r, reply) => {
@@ -28,9 +31,7 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   });
 
   const admin = async (r: FastifyRequest, reply: FastifyReply) => {
-    // x-admin-token: pentru dashboardul aflat in spatele unei parole de site, care ocupa antetul Authorization
-    const other = r.headers["x-admin-token"], given = (typeof other === "string" ? other : "") || /^Bearer (.+)$/.exec(r.headers.authorization ?? "")?.[1] || "", expected = e.env.ADMIN_TOKEN;
-    if (expected && given && timingSafeEqual(digest(given), digest(expected))) return;
+    if (known(r)) return; const expected = !!e.env.ADMIN_TOKEN;
     if (e.db.ok) void e.db.security(r.ip, `${r.method} ${r.url.split("?")[0]}`, false, { motiv: expected ? "token greșit" : "administrare dezactivată" }).catch(() => {});
     return reply.code(expected ? 401 : 403).send({ error: expected ? "Token de administrator greșit" : "Administrarea este dezactivată: lipsește ADMIN_TOKEN pe server" });
   };
@@ -48,7 +49,7 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   app.get("/api/pools", async () => e.pools.map((p) => ({ address: p.id, label: p.label, dex: p.dex, pair: `${p.token0.symbol}/${p.token1.symbol}`, liquidityUsd: p.liquidityUsd, volumeUsd: e.volumes.get(p.id) ?? null, deviationBps: e.deviation(p) })));
   app.get("/api/events", async (r) => (e.db.ok ? (await e.db.events(page.parse(r.query).limit)).map((x) => ({ at: +x.at, type: x.type, severity: x.severity, message: x.message, data: x.data })) : alerts.recent));
   app.get("/api/settings", async () => ({ settings: e.settings, mode: e.mode, adminEnabled: !!e.env.ADMIN_TOKEN, telegram: alerts.telegram, rpcHosts: e.provider.endpoints.map((x) => x.host), contract: e.executor.contractState?.address ?? null }));
-  app.get("/api/live/checklist", async () => ({ phrase: CONFIRMATION_PHRASE, items: await e.checklist() }));
+  app.get("/api/live/checklist", async () => ({ phrase: CONFIRMATION_PHRASE, items: await e.currentChecklist() }));
 
   app.put("/api/settings", guarded, async (r) => { try { return await e.updateSettings(r.body, r.ip); } catch (x) { if (x instanceof ZodError) throw x; throw Object.assign(new Error(errorText(x)), { statusCode: 409 }); } });
   app.post("/api/emergency-stop", guarded, async (r) => { e.emergencyStop(r.ip); return { ok: true, breaker: e.breaker.state() }; });

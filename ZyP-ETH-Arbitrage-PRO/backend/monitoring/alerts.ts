@@ -24,14 +24,14 @@ export class Alerts {
   }
 
   private async handle(e: SystemEvent) {
-    const key = `${e.type}:${e.message}`, repeated = e.at - (this.last.get(key) ?? 0) < 600_000;
-    this.last.set(key, e.at); if (this.last.size > 500) this.last.clear();
-    if (repeated) return;
+    // zece minute de la ultima anuntare, nu de la ultima aparitie: o problema care tot revine este anuntata din nou; doua tranzactii sunt doua vesti
+    const key = `${e.type}:${e.message}:${e.data?.hash ?? ""}`; if (e.at - (this.last.get(key) ?? 0) < 600_000) return;
+    if (this.last.size > 500) this.last.clear(); this.last.set(key, e.at);
     this.recent.unshift(e); this.recent.length = Math.min(this.recent.length, 200);
     logger[e.severity === "critical" ? "error" : e.severity === "warning" ? "warn" : "info"]({ type: e.type, ...e.data }, e.message);
     if (this.db.ok) await this.db.saveEvent(e).catch((x) => logger.warn(errorText(x)));
     const s = this.settings();
-    if (this.telegram.configured && s.notifyTelegram && s.notifyEvents.includes(e.type)) { this.queue.push(e); if (this.queue.length > 50) this.queue.shift(); void this.flush(); }
+    if (this.telegram.configured && s.notifyTelegram && s.notifyEvents.includes(e.type)) { this.queue.push(e); if (this.queue.length > 50) this.queue.splice(1, 1); /* prima este in curs de trimitere */ void this.flush(); }
   }
 
   static format(e: SystemEvent): string {
@@ -41,15 +41,16 @@ export class Alerts {
   }
   private async flush() {
     if (this.busy) return;
-    this.busy = true;
+    this.busy = true; let tries = 0;
     while (this.queue.length) {
       const e = this.queue[0];
       try {
         const r = await fetch(`${this.api}/bot${this.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: this.chat, text: Alerts.format(e), disable_web_page_preview: true }), signal: AbortSignal.timeout(10_000) });
         if (r.status === 429) { await sleep(5_000); continue; }
-        if (!r.ok) throw new Error(`Telegram a răspuns ${r.status}`);
+        if (!r.ok) { if (r.status < 500) tries = 99; throw new Error(`Telegram a răspuns ${r.status}`); } // o cerere gresita nu are rost repetata
         this.telegram.lastOk = Date.now(); this.telegram.lastError = null;
-      } catch (x) { this.telegram.lastError = errorText(x).replace(this.token ?? "\0", "[ascuns]"); logger.warn(`Telegram: ${this.telegram.lastError}`); }
+      } catch (x) { this.telegram.lastError = errorText(x).replace(this.token ?? "\0", "[ascuns]"); logger.warn(`Telegram: ${this.telegram.lastError}`); if (++tries < 6) { await sleep(1_000 * 2 ** (tries - 1)); continue; } }
+      tries = 0;
       this.queue.shift(); await sleep(1_100); // limita Telegram: un mesaj pe secunda intr-o conversatie
     }
     this.busy = false;

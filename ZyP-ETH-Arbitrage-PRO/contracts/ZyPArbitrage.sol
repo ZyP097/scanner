@@ -10,6 +10,7 @@ import {RiskManager} from "./RiskManager.sol";
 import {RouterRegistry} from "./RouterRegistry.sol";
 import {ZyPAccess} from "./ZyPAccess.sol";
 import {IDexAdapter} from "./interfaces/IDexAdapter.sol";
+import {IPoolPrice} from "./interfaces/IPoolPrice.sol";
 import {ArbitrageTypes} from "./libraries/ArbitrageTypes.sol";
 
 /// @title ZyP ETH Arbitrage PRO
@@ -58,6 +59,7 @@ contract ZyPArbitrage is AaveFlashLoan, RiskManager, RouterRegistry, EmergencyCo
     error DeadlineTooFar(uint256 deadline);
     error DuplicateOpportunity(bytes32 opportunityId);
     error InvalidRoute();
+    error OpportunityGone(address pool, uint256 value);
     error SlippageExceeded(uint256 step, uint256 received, uint256 minOut);
     error InsufficientProfit(uint256 received, uint256 required);
     error ProfitMismatch(uint256 profit, uint256 minProfit);
@@ -85,6 +87,7 @@ contract ZyPArbitrage is AaveFlashLoan, RiskManager, RouterRegistry, EmergencyCo
         if (block.timestamp > r.deadline) revert DeadlineExpired(r.deadline);
         if (r.deadline > block.timestamp + MAX_DEADLINE_WINDOW) revert DeadlineTooFar(r.deadline);
         if (r.opportunityId == 0 || executed[r.opportunityId]) revert DuplicateOpportunity(r.opportunityId);
+        _checkGuards(r.guards);
         executed[r.opportunityId] = true;
         _checkRoute(r);
         _requireSequencerUp();
@@ -151,6 +154,21 @@ contract ZyPArbitrage is AaveFlashLoan, RiskManager, RouterRegistry, EmergencyCo
             })
         );
         received = tokenOut.balanceOf(address(this)) - balanceBefore;
+    }
+
+    /// @dev Iesire ieftina cand altcineva a luat deja oportunitatea. Pe Arbitrum One ordinea tranzactiilor se liciteaza, iar oferta se plateste
+    /// pe tot gasul consumat, si cand tranzactia se anuleaza: aici se opreste inainte de imprumut si de schimburi. Adresele vin de la executor
+    /// si sunt doar citite, deci cel mult anuleaza tranzactia. Nu inlocuieste nicio verificare de dupa schimburi.
+    function _checkGuards(ArbitrageTypes.Guard[] calldata guards) private view {
+        if (guards.length > MAX_STEPS) revert InvalidRoute();
+        for (uint256 i; i < guards.length; ++i) {
+            ArbitrageTypes.Guard calldata g = guards[i];
+            IPoolPrice pool = IPoolPrice(g.pool);
+            uint256 value = g.kind == ArbitrageTypes.PoolKind.UniswapV3
+                ? pool.slot0()
+                : g.kind == ArbitrageTypes.PoolKind.Algebra ? pool.globalState() : pool.getReserves();
+            if (value < g.min || value > g.max) revert OpportunityGone(g.pool, value);
+        }
     }
 
     function _checkRoute(ArbitrageTypes.ArbitrageRequest calldata r) private view {

@@ -8,8 +8,9 @@ Platformă de arbitraj pe Arbitrum One, cu împrumut flash de la Aave V3 și sch
 
 | Parte | Stare |
 | --- | --- |
-| Contracte și teste pe o copie a rețelei Arbitrum | Gata, 88 de teste trecute |
-| Scanner, profit, analiză, risc, executor | Gata, 72 de teste trecute |
+| Contracte și teste pe o copie a rețelei Arbitrum | Gata, 91 de teste trecute |
+| Scanner, profit, analiză, risc, executor | Gata, 144 de teste trecute |
+| Modul LIVE | Repetat cap-coadă cu bani de probă, inclusiv pe o copie a rețelei Arbitrum |
 | ZyP Control Center | Gata |
 | Server: Docker, monitorizare, copii de siguranță | Gata, verificat automat la fiecare schimbare |
 | Audit extern | **Nu s-a făcut** |
@@ -19,7 +20,7 @@ Platformă de arbitraj pe Arbitrum One, cu împrumut flash de la Aave V3 și sch
 
 **Ce nu s-a putut încerca**, fiindcă cere conturi sau bani:
 
-- modul LIVE și publicarea pe rețeaua reală; repetiția pe o copie a rețelei a mers cap-coadă;
+- modul LIVE și publicarea pe rețeaua reală; repetiția cu bani de probă, pe o copie a rețelei, a mers cap-coadă;
 - publicarea codului sursă pe Arbiscan (`scripts/verify.ts`), care cere o cheie și un contract publicat;
 - mesajele Telegram către un telefon adevărat; testele folosesc un server fals;
 - dashboardul pe un domeniu propriu, cu certificat TLS; varianta fără domeniu este verificată automat.

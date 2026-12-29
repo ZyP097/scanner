@@ -16,11 +16,12 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 
 | Ce | Cost |
 | --- | --- |
-| Publicarea celor trei contracte | 0,00012 ETH, circa 0,18 $ (5,9 milioane de gas la 0,02 gwei, estimat de rețea pe 29 decembrie 2026) |
+| Publicarea celor trei contracte | 0,00012 ETH, circa 0,18 $ (6,2 milioane de gas la 0,02 gwei, estimat de rețea pe 29 decembrie 2026) |
 | Configurarea, 16 pași | sub 0,10 $ |
 | Serverul și un furnizor RPC cu WebSocket | plata lunară a fiecăruia; se trece în `INFRASTRUCTURE_USD_PER_MONTH` |
 | Auditul extern | de departe cea mai mare cheltuială; de obicei mii de dolari |
-| O tranzacție anulată fiindcă alt bot a fost mai rapid | circa 0,03 $ |
+| Oferta pentru ordine, la o tranzacție reușită | cât alegi din câștig; implicit jumătate, cel mult 2 $ |
+| O tranzacție anulată fiindcă alt bot a oferit mai mult | în teste, circa o zecime din gas și din ofertă |
 
 ## Ordinea
 
@@ -28,8 +29,8 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 2. **Portofele.** Un multisig Safe ca administrator, un portofel rece ca trezorerie, un portofel nou pentru bot și unul pentru gardian. Vezi [CONFIGURARE-ARBITRUM.md](CONFIGURARE-ARBITRUM.md).
 3. **Publicare și configurare**, cu limite mici la început: împrumut maxim 1 WETH, volum zilnic 10 WETH. Se schimbă în `config/arbitrum.json` înainte de `configure.ts`.
 4. **Raportul testelor**: `ARBITRUM_FORK_RPC_URL=... npm run test:report`, apoi reconstruiește imaginea backendului.
-5. **Serverul.** În `.env`: `CONTRACT_ADDRESS`, cheia portofelului botului (de preferat din fișier, cu `EXECUTOR_PRIVATE_KEY_FILE`), `LIVE_TRADING_ALLOWED=true`.
-6. **Gas.** Trimite portofelului botului o sumă mică de ETH, de exemplu 0,005. Este tot ce poate pierde.
+5. **Serverul.** În `.env`: `CONTRACT_ADDRESS`, `TREASURY_ADDRESS`, cheia portofelului botului (de preferat din fișier, cu `EXECUTOR_PRIVATE_KEY_FILE`), `LIVE_TRADING_ALLOWED=true`.
+6. **Gas.** Trimite portofelului botului o sumă mică de ETH, de exemplu 0,005. Este tot ce poate pierde. Din el se plătesc gasul și ofertele, iar profitul merge la trezorerie, deci trebuie alimentat din când în când.
 7. **`unpause()`**, semnat de administrator.
 8. **În dashboard**, la Setări: „Fă simularea finală”, apoi fraza de confirmare, apoi „Pornește modul live”.
 
@@ -38,26 +39,35 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 | Verificare | Cum |
 | --- | --- |
 | Serverul permite LIVE | `LIVE_TRADING_ALLOWED=true` |
+| Rețeaua este cea adevărată | Niciun server RPC nu este un nod local de dezvoltare, iar motorul nu este în modul TEST |
 | Contractul publicat este cel din proiect | Compară codul din rețea cu cel compilat |
 | Audit extern pentru exact acest cod | `codehash`-ul auditat este cel din rețea |
 | Testele au trecut | `reports/tests.json`, pentru același cod, inclusiv testele pe fork |
 | Adresele oficiale | Reconfirmate pe rețea |
 | Portofelul botului | Are rolul de executor și cel puțin 0,001 ETH |
-| Adaptoarele | Aprobate și legate de routerele oficiale |
-| Limitele din contract | Configurate; slippage-ul din contract este cel mult cât cel din motor |
+| Trezoreria | Contractul trimite profitul la adresa din `TREASURY_ADDRESS`; se verifică din nou înaintea fiecărei tranzacții |
+| Adaptoarele | Aprobate, cu codul din proiect și legate de routerele oficiale |
+| Limitele din contract | Configurate; motorul nu cere mai mult slippage decât permite contractul |
 | Contractul | Pornit de administrator |
 | Simularea finală | Reușită prin contractul publicat, în ultimele 5 minute |
+| Analizatorul | A observat cel puțin 20 de diferențe de preț; altfel nu poate estima șansa de execuție |
 | Serviciile | PostgreSQL și Redis răspund; nicio oprire activă |
+
+## Repetiția
+
+Tot drumul de mai sus este repetat automat, cu bani de probă, la fiecare schimbare a codului: pe o rețea locală și pe o copie a rețelei Arbitrum, cu Aave, Uniswap, Camelot și Chainlink adevărate. Motorul pornește în simulare, refuză activarea cât timp lipsește o verificare, pornește LIVE cu fraza corectă, execută o diferență de preț, verifică banii ajunși la trezorerie și se oprește din orice poziție. Vezi `backend/test/live-rehearsal.ts`.
+
+Pe serverul tău, `bash scripts/smoke.sh` verifică instalarea; rulează-l înainte să pornești LIVE.
 
 ## Prima săptămână
 
 Ține limitele mici și alertele Telegram pornite. Compară zilnic profitul estimat cu cel realizat, în pagina Istoric. Oprește și caută cauza dacă:
 
-- mai mult de jumătate din tranzacții sunt anulate în rețea: alți boți sunt mai rapizi și plătești gas degeaba;
+- mai mult de jumătate din tranzacții sunt anulate în rețea: alți boți oferă mai mult sau sunt mai rapizi;
 - profitul realizat este sub 80% din cel estimat;
 - apare o alertă „Securitate”.
 
-Limitele se pot doar înăspri cât timp LIVE este pornit. Ca să le ridici, oprești întâi LIVE.
+Limitele se pot doar înăspri cât timp LIVE este pornit, inclusiv listele de tokenuri și DEX-uri. Ca să le relaxezi, oprești întâi LIVE.
 
 ## Oprirea
 
@@ -67,4 +77,4 @@ Limitele se pot doar înăspri cât timp LIVE este pornit. Ca să le ridici, opr
 | Oprești contractul, oriunde ar fi botul | `pause()` din portofelul gardianului |
 | Revii în simulare | „Oprește modul live” în Setări |
 
-După trei tranzacții eșuate la rând, sau dacă profitul raportat nu se regăsește în soldul trezoreriei, botul se oprește singur și așteaptă o decizie.
+După trei tranzacții eșuate la rând, dacă profitul raportat nu se regăsește în soldul trezoreriei sau dacă se schimbă destinația profitului, botul se oprește singur și așteaptă o decizie. Orice oprire închide și modul LIVE: după repornire, el se activează din nou cu toată lista și cu fraza.

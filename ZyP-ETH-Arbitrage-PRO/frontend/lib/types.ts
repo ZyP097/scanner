@@ -9,18 +9,18 @@ export interface Overview {
 }
 export interface MarketRow {
   routeId: string; pair: string; path: string; strategy: string; dexA: string; dexB: string; dexes: string[]; buyPrice: number | null; sellPrice: number | null; differenceBps: number; liquidityUsd: number; volumeUsd: number | null; amount: number; assetSymbol: string;
-  priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number; infrastructureUsd: number; grossProfitUsd: number; netProfitUsd: number; netBps: number; riskScore: number | null; status: string; updatedAt: number;
+  priceImpactBps: number | null; estimatedGasUsd: number | null; priorityFeeUsd?: number; flashLoanFeeUsd: number; infrastructureUsd: number; grossProfitUsd: number; netProfitUsd: number; netBps: number; riskScore: number | null; status: string; updatedAt: number;
 }
 export interface Factor { name: string; points: number; detail: string }
 export interface Ai { classification: string; executionProbability: number | null; probabilityInterval: [number, number] | null; method: string; samples: number; recommendation: string; anomalies: string[]; volatilityBpsPerMin: number | null; survivalMs: { median: number | null; samples: number } }
 export interface Opportunity {
   id: string; detectedAt: number; blockNumber: number; mode: Mode; strategy: string; path: string; asset: string; amount: number; status: string; txHash: string | null;
-  costs: { grossProfitUsd: number; netProfitUsd: number; infrastructureUsd: number; gasCostUsd: number; gasUnits: number; gasPriceGwei: number; flashLoanFee: number; dexFeesUsd: number; priceImpactBps: number; slippageReserveUsd: number; mevExposureUsd: number; priceSource: string };
+  costs: { grossProfitUsd: number; netProfitUsd: number; infrastructureUsd: number; gasCostUsd: number; priorityFeeUsd?: number; gasUnits: number; gasPriceGwei: number; flashLoanFee: number; dexFeesUsd: number; priceImpactBps: number; slippageReserveUsd: number; mevExposureUsd: number; priceSource: string };
   legs: { label: string; tokenIn: string; tokenOut: string }[]; risk: { score: number; approved: boolean; reasons: string[]; factors: Factor[]; checks: { id: string; label: string; ok: boolean; value: string; limit: string }[] }; ai: Ai | null; timeline: { step: string; at: number; ok: boolean; detail: string }[];
 }
-export interface Transaction { hash: string; submittedAt: number; confirmedAt: number | null; mode: Mode; network: string; path: string; asset: string; amount: number; loanFee: number | null; gasUsed: number | null; gasPriceGwei: number | null; gasUsd: number | null; grossProfitUsd: number | null; netProfitUsd: number | null; status: string; blockNumber: number | null; balanceVerified: boolean | null; error: string | null; link: string | null }
+export interface Transaction { hash: string; submittedAt: number; confirmedAt: number | null; mode: Mode; network: string; path: string; asset: string; amount: number; loanFee: number | null; gasUsed: number | null; gasPriceGwei: number | null; gasUsd: number | null; priorityFeeUsd?: number | null; grossProfitUsd: number | null; netProfitUsd: number | null; status: string; blockNumber: number | null; balanceVerified: boolean | null; error: string | null; link: string | null }
 export interface Analytics {
-  live: { realizedProfitUsd: number; dailyUsd: number; weeklyUsd: number; monthlyUsd: number; volumeUsd: number; flashLoans: number; gasUsd: number; averageNetUsd: number | null; successful: number; failed: number; successRate: number | null };
+  live: { realizedProfitUsd: number; dailyUsd: number; weeklyUsd: number; monthlyUsd: number; volumeUsd: number; flashLoans: number; gasUsd: number; bidsUsd?: number; averageNetUsd: number | null; successful: number; failed: number; successRate: number | null };
   test: { successful: number; failed: number }; simulation: { opportunities: number; passedAllChecks: number; rejected: number; bestNetUsd: number | null; estimatedNetUsd: number };
   daily: { day: number; netUsd: number; gasUsd: number; successful: number; failed: number }[]; market: { at: number; ethUsd: number | null; bestNetUsd: number | null; bestNetBps: number | null }[]; gas: { at: number; gwei: number }[];
 }

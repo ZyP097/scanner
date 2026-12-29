@@ -79,7 +79,7 @@ export async function deploySystem(ethers: HardhatEthers) {
   async function request(
     route: [Venue, any, any][],
     amount: bigint,
-    opts: { slippageBps?: bigint; minProfit?: bigint; deadline?: number; id?: string } = {},
+    opts: { slippageBps?: bigint; minProfit?: bigint; deadline?: number; id?: string; guards?: any[] } = {},
   ) {
     let current = amount;
     const steps = [];
@@ -96,7 +96,7 @@ export async function deploySystem(ethers: HardhatEthers) {
       amount,
       minProfit: opts.minProfit ?? (await zyp.assetLimits(route[0][1].target)).minProfit,
       deadline: opts.deadline ?? now + 120,
-      steps,
+      steps, guards: opts.guards ?? [],
     };
   }
 

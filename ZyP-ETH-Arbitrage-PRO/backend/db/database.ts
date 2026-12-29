@@ -7,7 +7,10 @@ import { toJson } from "../shared/util.js";
 
 export interface TransactionRow {
   hash: string; opportunityId: string; mode: "TEST" | "LIVE"; network: string; submittedAt: number; confirmedAt?: number; blockNumber?: number; nonce: number;
-  status: "PENDING" | "SUCCESS" | "REVERTED" | "REPLACED" | "DROPPED"; asset: string; path: string; amount: bigint; loanFee?: bigint; gasUsed?: bigint; gasPrice?: bigint; profit?: bigint;
+  /** DROPPED = trimisa, dar negasita in retea. CANCELLED = oprita inainte sa plece. */
+  status: "PENDING" | "SUCCESS" | "REVERTED" | "REPLACED" | "DROPPED" | "CANCELLED"; asset: string; path: string; amount: bigint; loanFee?: bigint; gasUsed?: bigint; gasPrice?: bigint; profit?: bigint;
+  /** Oferta pentru ordine: pe unitatea de gas, cum a fost semnata, si cat s-a platit cu adevarat. gasUsd le cuprinde pe amandoua. */
+  priorityFeeWei?: bigint; priorityFeeUsd?: number;
   grossProfitUsd?: number; netProfitUsd?: number; gasUsd?: number; loanUsd: number; balanceVerified?: boolean; error?: string;
 }
 const ts = (ms?: number) => (ms === undefined ? null : new Date(ms));
@@ -18,7 +21,7 @@ export class Database {
   ok = false;
 
   constructor(url: string) {
-    this.pool = new pg.Pool({ connectionString: url, max: 8, connectionTimeoutMillis: 4_000, idleTimeoutMillis: 30_000 });
+    this.pool = new pg.Pool({ connectionString: url, max: 8, connectionTimeoutMillis: 4_000, idleTimeoutMillis: 30_000, query_timeout: 10_000 /* o conexiune care tace nu are voie sa blocheze motorul */ });
     this.pool.on("error", () => { this.ok = false; });
   }
   async ping(): Promise<boolean> { try { await this.pool.query("SELECT 1"); this.ok = true; } catch { this.ok = false; } return this.ok; }
@@ -55,7 +58,7 @@ export class Database {
     try {
       await c.query("BEGIN");
       await c.query(`INSERT INTO opportunities (id, detected_at, block_number, mode, strategy, path, route, asset, amount, net_profit_usd, gross_profit_usd, gas_usd, loan_fee_usd, risk_score, status, reasons, costs, risk, timeline)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO UPDATE SET status=$15, reasons=$16, timeline=$19, updated_at=now()`,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO UPDATE SET mode=$4, risk_score=$14, status=$15, reasons=$16, costs=$17, risk=$18, timeline=$19, updated_at=now()`,
       [o.id, ts(o.detectedAt), o.blockNumber, o.mode, o.strategy, path, toJson(o.route.legs.map((l) => ({ pool: l.pool.id, label: l.pool.label, tokenIn: l.tokenIn.symbol, tokenOut: l.tokenOut.symbol }))), o.asset.symbol, o.amount.toString(),
         o.costs.netProfitUsd, o.costs.grossProfitUsd, o.costs.gasCostUsd, loanFeeUsd, o.risk.score, o.status, o.risk.reasons, toJson(o.costs), toJson(o.risk), toJson(o.timeline)]);
       await c.query("INSERT INTO ai_analysis (opportunity_id, classification, execution_probability, method, samples, analysis) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (opportunity_id) DO NOTHING", [o.id, o.ai.classification, o.ai.executionProbability, o.ai.method, o.ai.samples, toJson(o.ai)]);
@@ -67,40 +70,45 @@ export class Database {
     return this.q("SELECT o.*, a.analysis AS ai FROM opportunities o LEFT JOIN ai_analysis a ON a.opportunity_id = o.id WHERE ($2::timestamptz IS NULL OR o.detected_at < $2) ORDER BY o.detected_at DESC LIMIT $1", [limit, before ?? null]);
   }
 
-  async saveGap(g: GapEvent) {
+  /** test = vazuta pe o retea de proba; cele doua feluri de date nu se amesteca niciodata. */
+  async saveGap(g: GapEvent, test = false) {
     if (g.survived === null || g.lifetimeMs === null) return;
-    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived]);
+    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived, test) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived, test]);
   }
-  async loadGaps(limit = 5_000): Promise<GapEvent[]> {
-    const r = await this.q("SELECT * FROM market_gaps ORDER BY started_at DESC LIMIT $1", [limit]);
+  async loadGaps(test = false, limit = 5_000): Promise<GapEvent[]> {
+    const r = await this.q("SELECT * FROM market_gaps WHERE test=$1 ORDER BY started_at DESC LIMIT $2", [test, limit]);
     return r.reverse().map((g) => ({ id: g.id, startedAt: +g.started_at, routeId: g.route_id, dexes: g.dexes, features: g.features, marginBps: g.margin_bps, horizonMs: g.horizon_ms, lifetimeMs: g.lifetime_ms, survived: g.survived }));
   }
 
   async saveTransaction(t: TransactionRow) {
-    await this.q(`INSERT INTO transactions (hash, opportunity_id, mode, network, submitted_at, confirmed_at, block_number, nonce, status, asset, path, amount, loan_fee, gas_used, gas_price, profit, gross_profit_usd, net_profit_usd, gas_usd, loan_usd, balance_verified, error)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-      ON CONFLICT (hash) DO UPDATE SET confirmed_at=$6, block_number=$7, status=$9, loan_fee=$13, gas_used=$14, gas_price=$15, profit=$16, gross_profit_usd=$17, net_profit_usd=$18, gas_usd=$19, balance_verified=$21, error=$22`,
+    await this.q(`INSERT INTO transactions (hash, opportunity_id, mode, network, submitted_at, confirmed_at, block_number, nonce, status, asset, path, amount, loan_fee, gas_used, gas_price, profit, gross_profit_usd, net_profit_usd, gas_usd, loan_usd, balance_verified, error, priority_fee_wei, priority_fee_usd)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+      ON CONFLICT (hash) DO UPDATE SET confirmed_at=$6, block_number=$7, status=$9, loan_fee=$13, gas_used=$14, gas_price=$15, profit=$16, gross_profit_usd=$17, net_profit_usd=$18, gas_usd=$19, balance_verified=$21, error=$22, priority_fee_usd=$24`,
     [t.hash, t.opportunityId, t.mode, t.network, ts(t.submittedAt), ts(t.confirmedAt), t.blockNumber ?? null, t.nonce, t.status, t.asset, t.path, t.amount.toString(), t.loanFee?.toString() ?? null, t.gasUsed?.toString() ?? null, t.gasPrice?.toString() ?? null,
-      t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null]);
+      t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null, t.priorityFeeWei?.toString() ?? null, t.priorityFeeUsd ?? null]);
   }
   transactions(limit = 100) { return this.q("SELECT * FROM transactions ORDER BY submitted_at DESC LIMIT $1", [limit]); }
-  pendingTransactions() { return this.q("SELECT * FROM transactions WHERE status='PENDING' ORDER BY nonce"); }
-  /** Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile. */
+  /** Cele fara rezultat din modul dat (un motor de proba nu se atinge de tranzactiile reale); cu lost = true si cele declarate pierdute in ultima ora, fiindca un raspuns intarziat inca poate veni. */
+  pendingTransactions(mode: "TEST" | "LIVE", lost = false) { return this.q("SELECT * FROM transactions WHERE mode=$1 AND (status='PENDING' OR ($2 AND status='DROPPED' AND submitted_at > now() - interval '1 hour')) ORDER BY nonce", [mode, lost]); }
+  /**
+   * Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile.
+   * In bugetul de gas nu intra oferta unei tranzactii reusite: ea este o parte din castig, nu o cheltuiala. La cele anulate intra tot.
+   */
   async today(mode: string): Promise<{ gasUsd: number; exposureUsd: number; trades30: number }> {
-    const [r] = await this.q("SELECT coalesce(sum(gas_usd),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure, (SELECT count(*) FROM transactions WHERE mode=$1 AND status='SUCCESS' AND submitted_at > now() - interval '30 days') AS trades30 FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
+    const [r] = await this.q("SELECT coalesce(sum(gas_usd - CASE WHEN status='SUCCESS' THEN coalesce(priority_fee_usd,0) ELSE 0 END),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure, (SELECT count(*) FROM transactions WHERE mode=$1 AND status='SUCCESS' AND submitted_at > now() - interval '30 days') AS trades30 FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
     return { gasUsd: Number(r.gas), exposureUsd: Number(r.exposure), trades30: Number(r.trades30) };
   }
 
   /** Numai LIVE conteaza ca realizat. Simularile sunt numarate separat, cu eticheta lor. */
   async analytics() {
-    const [live] = await this.q(`SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed, coalesce(sum(loan_usd) FILTER (WHERE status='SUCCESS'),0) AS volume, coalesce(sum(gas_usd),0) AS gas,
+    const [live] = await this.q(`SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed, coalesce(sum(loan_usd) FILTER (WHERE status='SUCCESS'),0) AS volume, coalesce(sum(gas_usd),0) AS gas, coalesce(sum(priority_fee_usd),0) AS bids,
       coalesce(sum(net_profit_usd) FILTER (WHERE status='SUCCESS' AND balance_verified),0) - coalesce(sum(gas_usd) FILTER (WHERE status='REVERTED'),0) AS net FROM transactions WHERE mode='LIVE'`);
     const period = async (unit: string) => Number((await this.q("SELECT coalesce(sum(net_usd),0) AS v FROM daily_profit WHERE day >= date_trunc($1, now())", [unit]))[0].v);
     const [sim] = await this.q("SELECT count(*)::int AS total, count(*) FILTER (WHERE status='SIMULATED')::int AS passed, count(*) FILTER (WHERE status='REJECTED')::int AS rejected, max(net_profit_usd) AS best, coalesce(sum(net_profit_usd) FILTER (WHERE status='SIMULATED'),0) AS estimated FROM opportunities WHERE mode='SIMULATION'");
     const [test] = await this.q("SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed FROM transactions WHERE mode='TEST'");
     const total = live.successful + live.failed;
     return {
-      live: { realizedProfitUsd: Number(live.net), dailyUsd: await period("day"), weeklyUsd: await period("week"), monthlyUsd: await period("month"), volumeUsd: Number(live.volume), flashLoans: live.successful, gasUsd: Number(live.gas), averageNetUsd: live.successful ? Number(live.net) / live.successful : null, successful: live.successful, failed: live.failed, successRate: total ? live.successful / total : null },
+      live: { realizedProfitUsd: Number(live.net), dailyUsd: await period("day"), weeklyUsd: await period("week"), monthlyUsd: await period("month"), volumeUsd: Number(live.volume), flashLoans: live.successful, gasUsd: Number(live.gas), bidsUsd: Number(live.bids), averageNetUsd: live.successful ? Number(live.net) / live.successful : null, successful: live.successful, failed: live.failed, successRate: total ? live.successful / total : null },
       test: { successful: test.successful, failed: test.failed },
       simulation: { opportunities: sim.total, passedAllChecks: sim.passed, rejected: sim.rejected, bestNetUsd: sim.best === null ? null : Number(sim.best), estimatedNetUsd: Number(sim.estimated) },
       daily: (await this.q("SELECT * FROM daily_profit ORDER BY day DESC LIMIT 90")).map((d) => ({ day: +d.day, netUsd: Number(d.net_usd), gasUsd: Number(d.gas_usd), volumeUsd: Number(d.volume_usd), successful: Number(d.successful), failed: Number(d.failed) })).reverse(),

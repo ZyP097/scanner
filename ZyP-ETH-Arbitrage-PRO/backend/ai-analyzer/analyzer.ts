@@ -9,7 +9,8 @@ export const FEATURES = ["log marja (bps)", "log lichiditate minimă (USD)", "nu
 export interface GapEvent { id: string; startedAt: number; routeId: string; dexes: string; features: number[]; marginBps: number; lifetimeMs: number | null; survived: boolean | null; horizonMs: number }
 interface OpenGap extends GapEvent { pools: string[]; lastSeen: number }
 
-const MIN_FOR_RATE = 20, MIN_FOR_MODEL = 200, MIN_PER_CLASS = 20;
+export const MIN_FOR_RATE = 20;
+const MIN_FOR_MODEL = 200, MIN_PER_CLASS = 20;
 
 /**
  * Analizatorul de oportunitati. Invata numai din diferentele de pret pe care le-a observat singur si isi masoara
@@ -30,7 +31,12 @@ export class Analyzer {
   onClosed?: (g: GapEvent) => void;
 
   constructor(private horizonMs: number) {}
-  setHorizon(ms: number) { this.horizonMs = ms; }
+  setHorizon(ms: number) { if (ms === this.horizonMs) return; this.horizonMs = ms; this.retrain(true); }
+
+  /** Cat a tinut o diferenta se stie, deci "mai exista dupa X ms" se socoteste pentru orice X: datele raman bune si dupa schimbarea timpului de executie. */
+  private outlasted(g: GapEvent) { return g.lifetimeMs! >= this.horizonMs; }
+  /** Cate diferente incheiate cunoaste; sub MIN_FOR_RATE nu exista o sansa de executie, iar LIVE nu executa nimic. */
+  get observations() { return this.closed.length; }
 
   /** Datele salvate la rularile anterioare. */
   load(events: GapEvent[]) { this.closed.push(...events); this.retrain(true); }
@@ -93,10 +99,10 @@ export class Analyzer {
 
   /** Antreneaza pe primele 75% din istoric si masoara pe ultimele 25%. Modelul este folosit doar daca bate media simpla. */
   private retrain(force = false) {
-    const data = this.closed.filter((g) => g.survived !== null && g.horizonMs === this.horizonMs);
+    const data = this.closed;
     if (!force && data.length - this.lastCount < 100) return;
     this.lastCount = data.length;
-    const y = data.map((g) => +g.survived!), pos = y.reduce((a, b) => a + b, 0);
+    const y = data.map((g) => +this.outlasted(g)), pos = y.reduce((a, b) => a + b, 0);
     if (data.length < MIN_FOR_MODEL || pos < MIN_PER_CLASS || data.length - pos < MIN_PER_CLASS) return;
     const cut = Math.floor(data.length * 0.75), X = data.map((g) => g.features), base = y.slice(0, cut).reduce((a, b) => a + b, 0) / cut;
     const m = new LogisticModel(FEATURES).train(X.slice(0, cut), y.slice(0, cut));
@@ -107,8 +113,8 @@ export class Analyzer {
 
   // ---------- analiza unei oportunitati ----------
   probability(route: Route, x: number[]): Pick<AiAnalysis, "executionProbability" | "probabilityInterval" | "method" | "samples"> {
-    const all = this.closed.filter((g) => g.survived !== null && g.horizonMs === this.horizonMs), similar = all.filter((g) => g.dexes === Analyzer.dexes(route)), pool = similar.length >= MIN_FOR_RATE ? similar : all;
-    const wins = pool.filter((g) => g.survived).length, interval = pool.length ? wilson(wins, pool.length) : null;
+    const all = this.closed, similar = all.filter((g) => g.dexes === Analyzer.dexes(route)), pool = similar.length >= MIN_FOR_RATE ? similar : all;
+    const wins = pool.filter((g) => this.outlasted(g)).length, interval = pool.length ? wilson(wins, pool.length) : null;
     if (this.model && this.metrics) return { executionProbability: this.model.predict(x), probabilityInterval: interval, samples: all.length, method: `regresie logistică pe ${all.length} diferențe observate; eroare Brier ${human(this.metrics.brier, 3)} pe date noi, față de ${human(this.metrics.baselineBrier, 3)} pentru media simplă` };
     if (pool.length >= MIN_FOR_RATE) return { executionProbability: wins / pool.length, probabilityInterval: interval, samples: pool.length, method: `frecvența observată: ${wins} din ${pool.length} diferențe ${pool === similar ? "pe aceleași DEX-uri" : "pe toate DEX-urile"} mai existau după ${this.horizonMs} ms` };
     return { executionProbability: null, probabilityInterval: null, samples: pool.length, method: `date insuficiente: ${pool.length} observații, minimum ${MIN_FOR_RATE}` };
@@ -126,14 +132,14 @@ export class Analyzer {
 
   /** Tot ce afiseaza pagina AI Analytics, cu metoda si numarul de observatii. */
   report() {
-    const data = this.closed.filter((g) => g.survived !== null), byDex = new Map<string, GapEvent[]>();
+    const data = this.closed, byDex = new Map<string, GapEvent[]>();
     for (const g of data) byDex.set(g.dexes, [...(byDex.get(g.dexes) ?? []), g]);
     return {
       status: this.model ? "MODEL ACTIV" : data.length >= MIN_FOR_RATE ? "FRECVENTE OBSERVATE" : "STRANGE DATE",
       horizonMs: this.horizonMs, observations: data.length, openGaps: this.open.size, neededForModel: MIN_FOR_MODEL, trainedAt: this.trainedAt, metrics: this.metrics,
       weights: this.model ? this.model.features.map((name, i) => ({ name, weight: this.model!.weights[i] })) : null,
       volatilityBpsPerMin: this.volatility,
-      byDex: [...byDex].map(([dexes, l]) => { const s = l.filter((g) => g.survived).length; return { dexes, samples: l.length, survivalRate: s / l.length, interval: wilson(s, l.length), medianLifetimeMs: median(l.map((g) => g.lifetimeMs!)), medianMarginBps: median(l.map((g) => g.marginBps)) }; }).sort((a, b) => b.samples - a.samples),
+      byDex: [...byDex].map(([dexes, l]) => { const s = l.filter((g) => this.outlasted(g)).length; return { dexes, samples: l.length, survivalRate: s / l.length, interval: wilson(s, l.length), medianLifetimeMs: median(l.map((g) => g.lifetimeMs!)), medianMarginBps: median(l.map((g) => g.marginBps)) }; }).sort((a, b) => b.samples - a.samples),
     };
   }
 }

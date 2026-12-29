@@ -1,14 +1,8 @@
 // Cap-coada, pe o retea locala cu fondurile originale: motorul gaseste singur diferenta, trimite tranzactia si verifica soldul.
 // Are nevoie de PostgreSQL si Redis: TEST_DATABASE_URL si TEST_REDIS_URL. Fara ele testul pica, nu se sare peste el.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { Contract, JsonRpcProvider, parseEther, parseUnits } from "ethers";
-import pg from "pg";
+import { Contract, type JsonRpcProvider, parseEther, parseUnits } from "ethers";
 import WebSocket from "ws";
 import { createServer } from "../api/server.js";
 import { Cache } from "../cache/redis.js";
@@ -18,35 +12,25 @@ import { Database } from "../db/database.js";
 import { Engine } from "../engine.js";
 import { Alerts } from "../monitoring/alerts.js";
 import { sleep } from "../shared/util.js";
+import { ADMIN, type Chain, emptyDatabase, erc20 as token, EXECUTOR, startChain, trade as sell, until, type World } from "./support.js";
 
-const DB = process.env.TEST_DATABASE_URL, REDIS = process.env.TEST_REDIS_URL, PORT = Number(process.env.TEST_RPC_PORT ?? 18545), ADMIN = "token-de-administrator-pentru-teste-0123456789";
-// cheia publica de test nr. 1 din Hardhat; nu are nicio valoare pe retelele reale
-const EXECUTOR = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
-const root = fileURLToPath(new URL("../../", import.meta.url)), dir = mkdtempSync(join(tmpdir(), "zyp-")), file = join(dir, "world.json");
-let node: ChildProcess, world: any, rpc: JsonRpcProvider, db: Database, cache: Cache, engine: Engine, api: Awaited<ReturnType<typeof createServer>>, trader: any;
+const DB = process.env.TEST_DATABASE_URL, REDIS = process.env.TEST_REDIS_URL, PORT = Number(process.env.TEST_RPC_PORT ?? 18545);
+let chain: Chain, world: World, rpc: JsonRpcProvider, db: Database, cache: Cache, engine: Engine, api: Awaited<ReturnType<typeof createServer>>, trader: any;
 
-const until = async (what: string, f: () => Promise<any> | any, ms = 40_000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) assert.fail(`${what}: nu s-a intamplat in ${ms} ms`); await sleep(150); } };
-const erc20 = (a: string, by: any = rpc) => new Contract(a, ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)"], by) as any;
-const T = () => world.network.tokens;
-const newEngine = async () => { const env = loadEnv({ EXECUTION_MODE: "TEST", TEST_RPC_URL: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150" }); return new Engine(env, loadNetwork("local", file.replace(".json", ".network.json")), db, cache); };
-/** Un trader vinde tokenIn in fondul Camelot V3 si muta pretul. */
-async function trade(tokenIn: string, tokenOut: string, amount: bigint) {
-  const router = world.network.camelot.v3.router; await (await erc20(tokenIn, trader).mint(trader.address, amount)).wait(); await (await erc20(tokenIn, trader).approve(router, amount)).wait();
-  const r = new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any; await (await r.exactInputSingle([tokenIn, tokenOut, trader.address, 2n ** 40n, amount, 0n, 0n])).wait();
-}
+const erc20 = (a: string, by: any = rpc) => token(a, by), T = () => world.network.tokens, trade = (tokenIn: string, tokenOut: string, amount: bigint) => sell(chain, trader, tokenIn, tokenOut, amount);
+const newEngine = async () => { const env = loadEnv({ EXECUTION_MODE: "TEST", TEST_RPC_URL: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150" }); return new Engine(env, loadNetwork("local", chain.file.replace(".json", ".network.json")), db, cache); };
+/** Asteapta pana cand motorul nu mai are nimic de trimis: o diferenta mare se inchide uneori din doua tranzactii. */
+const quiet = async () => { for (let last = -1, n = (await transactions()).length; n !== last; n = (await transactions()).length) { last = n; await sleep(1_200); } };
 const transactions = () => db.transactions(50), get = async (url: string) => (await api.inject({ url })).json();
 
 describe("Motorul cap-coada", { timeout: 240_000 }, () => {
   before(async () => {
     assert.ok(DB && REDIS, "seteaza TEST_DATABASE_URL si TEST_REDIS_URL");
-    const admin = new pg.Client({ connectionString: DB }); await admin.connect(); await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public"); await admin.end();
-    node = spawn("npx", ["hardhat", "run", "scripts/local-world.ts"], { cwd: root, env: { ...process.env, LOCAL_RPC_PORT: String(PORT), LOCAL_WORLD_FILE: file }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let out = ""; node.stdout!.on("data", (d) => (out += d)); node.stderr!.on("data", (d) => (out += d)); await until("reteaua locala", () => { if (node.exitCode !== null) assert.fail(out.slice(-2_000)); return out.includes("READY"); }, 120_000);
-    world = JSON.parse(readFileSync(file, "utf8")); rpc = new JsonRpcProvider(world.rpc, 42161, { staticNetwork: true, cacheTimeout: -1 }); trader = await rpc.getSigner(6);
-    db = new Database(DB!); assert.deepEqual(await db.migrate(), ["001_init.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS!); assert.ok(await cache.connect()); await cache.client.flushdb();
+    await emptyDatabase(DB); chain = await startChain("scripts/local-world.ts", PORT); ({ world, rpc } = chain); trader = await rpc.getSigner(6);
+    db = new Database(DB); assert.deepEqual(await db.migrate(), ["001_init.sql", "002_licitatie_si_probe.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS); assert.ok(await cache.connect()); await cache.client.flushdb();
     engine = await newEngine(); api = await createServer(engine, new Alerts(engine.bus, db, () => engine.settings)); await engine.start(); await engine.updateSettings({ minNetProfitUsd: 0.5, maxRiskScore: 90, minExecutionProbability: 0 }, "test");
   });
-  after(async () => { await engine?.stop(); await api?.close(); await cache?.close(); await db?.close(); rpc?.destroy(); if (node?.pid) try { process.kill(-node.pid); } catch { /* deja oprit */ } });
+  after(async () => { await engine?.stop(); await api?.close(); await cache?.close(); await db?.close(); chain?.stop(); });
 
   it("piata echilibrata: urmareste fondurile, nu trimite nimic", async () => {
     await until("scanari", () => engine.scans > 5 && engine.marketRows().length > 0); assert.equal(engine.mode, "TEST"); assert.equal(engine.pools.length, 5); assert.equal((await transactions()).length, 0);
@@ -97,19 +81,19 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
   });
 
   it("oprirea de urgenta blocheaza executia, dar scanarea continua", async () => {
-    const auth = { authorization: `Bearer ${ADMIN}` }, count = (await transactions()).length; await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); const scans = engine.scans;
+    await quiet(); const auth = { authorization: `Bearer ${ADMIN}` }, count = (await transactions()).length; await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); const scans = engine.scans;
     await trade(T().USDC.address, T().WETH.address, parseUnits("7000", 6)); await until("oportunitate respinsa", async () => (await db.opportunities(5)).find((o) => o.status === "REJECTED" && o.risk.checks.some((x: any) => x.id === "emergency" && !x.ok))); assert.equal((await transactions()).length, count); assert.ok(engine.scans > scans);
     assert.equal((await db.getSetting<any>("breaker")).emergencyStop, true); await api.inject({ method: "POST", url: "/api/resume", headers: auth }); await until("executia reia", async () => (await transactions()).filter((t) => t.status === "SUCCESS").length > count); // diferenta era inca acolo
   });
 
   it("contract oprit de gardian: nu se trimite nimic", async () => {
-    const guardian = await rpc.getSigner(2), admin = await rpc.getSigner(0), z = (by: any) => new Contract(world.contract, ["function pause()", "function unpause()"], by) as any, count = (await transactions()).length; await (await z(guardian).pause()).wait();
-    await trade(T().WETH.address, T().USDC.address, parseEther("3")); await until("respinsa de starea contractului", async () => (await db.opportunities(10)).find((o) => o.timeline.some((s: any) => /contract oprit/.test(s.detail)))); assert.equal((await transactions()).length, count); await (await z(admin).unpause()).wait();
+    const guardian = await rpc.getSigner(2), admin = await rpc.getSigner(0), z = (by: any) => new Contract(world.contract, ["function pause()", "function unpause()"], by) as any; await quiet(); const count = (await transactions()).length; await (await z(guardian).pause()).wait();
+    try { await trade(T().WETH.address, T().USDC.address, parseEther("3")); await until("respinsa de starea contractului", async () => (await db.opportunities(10)).find((o) => o.timeline.some((s: any) => /contract oprit|EnforcedPause/.test(s.detail)))); assert.equal((await transactions()).length, count); } finally { await (await z(admin).unpause()).wait(); }
     await until("dupa repornire executa", async () => (await transactions()).filter((t) => t.status === "SUCCESS").length > count);
   });
 
   it("alt bot ia ocazia inaintea noastra: tranzactia se anuleaza si se pierde doar gasul", async () => {
-    const auth = { authorization: `Bearer ${ADMIN}` }, t0 = (await transactions()).length, treasury = await erc20(T().WETH.address).balanceOf(world.treasury), usdc = await erc20(T().USDC.address).balanceOf(world.treasury);
+    const auth = { authorization: `Bearer ${ADMIN}` }; await quiet(); const t0 = (await transactions()).length, treasury = await erc20(T().WETH.address).balanceOf(world.treasury), usdc = await erc20(T().USDC.address).balanceOf(world.treasury);
     await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); await trade(T().WETH.address, T().USDC.address, parseEther("2.5"));
     const router = world.network.camelot.v3.router, amount = parseUnits("3900", 6); await (await erc20(T().USDC.address, trader).mint(trader.address, amount)).wait(); await (await erc20(T().USDC.address, trader).approve(router, amount)).wait();
     await rpc.send("evm_setAutomine", [false]); await api.inject({ method: "POST", url: "/api/resume", headers: auth });
@@ -118,8 +102,23 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
       await (new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any).exactInputSingle([T().USDC.address, T().WETH.address, trader.address, 2n ** 40n, amount, 0n, 0n], { maxPriorityFeePerGas: 5_000_000_000n, maxFeePerGas: 20_000_000_000n, gasLimit: 1_000_000 });
       await rpc.send("evm_mine", []);
     } finally { await rpc.send("evm_setAutomine", [true]); }
-    const tx = await until("tranzactia anulata", async () => (await transactions()).find((t) => t.status === "REVERTED")); assert.ok(tx.net_profit_usd < 0 && Math.abs(tx.net_profit_usd + tx.gas_usd) < 1e-12); assert.ok(tx.gas_usd < 0.1);
+    const tx = await until("tranzactia anulata", async () => (await transactions()).find((t) => t.status === "REVERTED")); assert.ok(tx.net_profit_usd < 0 && Math.abs(tx.net_profit_usd + tx.gas_usd) < 1e-12); assert.ok(tx.gas_usd < engine.settings.maxPriorityFeeUsd + 0.1, `gas ${tx.gas_usd}`); console.log(`      incercarea pierduta a costat ${tx.gas_usd.toFixed(2)} $ (${tx.gas_used} gas), oprita inainte de imprumut`); assert.ok(BigInt(tx.gas_used) < 150_000n, `${tx.gas_used} gas`);
     assert.equal(await erc20(T().WETH.address).balanceOf(world.treasury), treasury); assert.equal(await erc20(T().USDC.address).balanceOf(world.treasury), usdc); assert.equal(engine.breaker.failedInARow, 1); assert.ok((await db.events(20)).some((e) => e.type === "TRADE_FAILED" && e.data.hash === tx.hash));
+  });
+
+  it("licitatia pentru ordine: oferta noastra trece inaintea unui bot care a trimis primul, dar a oferit mai putin", async () => {
+    const auth = { authorization: `Bearer ${ADMIN}` }, wins = async () => (await transactions()).filter((t) => t.status === "SUCCESS").length; await quiet(); const before = await wins(), sent = (await transactions()).length;
+    await api.inject({ method: "POST", url: "/api/emergency-stop", headers: auth }); await trade(T().WETH.address, T().USDC.address, parseEther("2.5"));
+    const router = world.network.camelot.v3.router, amount = parseUnits("3900", 6); await (await erc20(T().USDC.address, trader).mint(trader.address, amount)).wait(); await (await erc20(T().USDC.address, trader).approve(router, amount)).wait();
+    await rpc.send("evm_setAutomine", [false]); let rival: any;
+    try {
+      rival = await (new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any).exactInputSingle([T().USDC.address, T().WETH.address, trader.address, 2n ** 40n, amount, 0n, 0n], { maxPriorityFeePerGas: 1_000_000n, maxFeePerGas: 20_000_000_000n, gasLimit: 1_000_000 });
+      await api.inject({ method: "POST", url: "/api/resume", headers: auth }); await until("tranzactia noastra este trimisa", async () => (await transactions()).length > sent); await rpc.send("evm_mine", []);
+    } finally { await rpc.send("evm_setAutomine", [true]); }
+    await until("confirmata", async () => (await wins()) > before); const [t] = await transactions(), [ours, theirs] = await Promise.all([t.hash, rival.hash].map((h) => rpc.getTransactionReceipt(h))), block = await rpc.getBlock(ours!.blockNumber);
+    assert.equal(ours!.blockNumber, theirs!.blockNumber); assert.ok(ours!.index < theirs!.index, `${ours!.index} si ${theirs!.index}`); const tip = ours!.gasPrice - block!.baseFeePerGas!; assert.ok(tip > 1_000_000n);
+    const [o] = (await db.opportunities(50)).filter((x) => x.id === t.opportunity_id), paid = Number(tip * ours!.gasUsed) / 1e18 * engine.oracle.eth!; assert.ok(o.costs.priorityFeeUsd > 0 && paid <= engine.settings.maxPriorityFeeUsd + 1e-6 && Math.abs(t.priority_fee_usd - paid) < 1e-6);
+    const spent = await db.today("TEST"), all = await transactions(); assert.ok(Math.abs(spent.gasUsd - all.reduce((v, x) => v + (x.gas_usd ?? 0) - (x.status === "SUCCESS" ? x.priority_fee_usd : 0), 0)) < 1e-9); // oferta castigatoare nu consuma bugetul zilnic assert.ok(t.net_profit_usd >= engine.settings.minNetProfitUsd);
   });
 
   it("un raspuns cu eroare la trimitere nu este crezut pe cuvant: hotaraste receipt-ul", async () => {
