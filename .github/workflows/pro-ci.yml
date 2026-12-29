@@ -46,6 +46,8 @@ jobs:
         run: npx hardhat run scripts/deploy.ts --network fork
       - name: Costul real al publicarii (doar citire, fara nicio cheie)
         run: npx hardhat run scripts/deploy.ts --network arbitrumRead
+      - name: Rapoartele, ca sa poata fi puse in proiect
+        run: echo '<<<ADRESE' && cat docs/ADRESE.md && echo '>>>ADRESE' && echo '<<<TESTE' && cat reports/tests.json && echo '>>>TESTE'
       - if: always()
         run: curl -sS http://127.0.0.1:8599
       - uses: actions/upload-artifact@v4

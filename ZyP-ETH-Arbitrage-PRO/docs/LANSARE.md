@@ -34,7 +34,7 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 | Adresele oficiale | Reconfirmate pe rețea |
 | Portofelul botului | Are rolul de executor și cel puțin 0,001 ETH |
 | Adaptoarele | Aprobate și legate de routerele oficiale |
-| Limitele din contract | Configurate și cel mult la nivelul celor din motor |
+| Limitele din contract | Configurate; slippage-ul din contract este cel mult cât cel din motor |
 | Contractul | Pornit de administrator |
 | Simularea finală | Reușită prin contractul publicat, în ultimele 5 minute |
 | Serviciile | PostgreSQL și Redis răspund; nicio oprire activă |
