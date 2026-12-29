@@ -53,7 +53,7 @@ function Row({ r, scale, open, toggle, now }: { r: MarketRow; scale: number; ope
 function Detail({ r, now }: { r: MarketRow; now: number }) {
   const facts: [string, string][] = [["Suma împrumutată", amount(r.amount, r.assetSymbol)], ["Strategia", STRATEGY[r.strategy] ?? r.strategy], ["Preț de cumpărare", price(r.buyPrice)], ["Preț de vânzare", price(r.sellPrice)], ["Diferența, după taxele DEX", pct(r.differenceBps, true)], ["Impact asupra prețului", pct(r.priceImpactBps)], ["Cel mai mic fond", compact(r.liquidityUsd)], ["Volum în 24 h (DexScreener)", compact(r.volumeUsd)], ["Scor de risc", r.riskScore === null ? "numai pentru oportunități" : `${r.riskScore} din 100`], ["Actualizat", ago(r.updatedAt, now)]];
   return (
-    <div><p className="text-[14px]">{r.path}</p><div className="mt-4"><Ruler gross={r.grossProfitUsd} loanFee={r.flashLoanFeeUsd} gas={r.estimatedGasUsd ?? 0} server={r.infrastructureUsd} net={r.netProfitUsd} /></div>
+    <div><p className="text-[14px]">{r.path}</p><div className="mt-4"><Ruler gross={r.grossProfitUsd} loanFee={r.flashLoanFeeUsd} gas={r.estimatedGasUsd ?? 0} bid={r.priorityFeeUsd} server={r.infrastructureUsd} net={r.netProfitUsd} /></div>
       <dl className="mt-4 grid gap-x-6 text-[14px] sm:grid-cols-2">{facts.map(([k, v]) => <div key={k} className="flex justify-between gap-4 border-t border-line py-2"><dt className="text-dim">{k}</dt><dd className="text-right">{v}</dd></div>)}</dl></div>
   );
 }

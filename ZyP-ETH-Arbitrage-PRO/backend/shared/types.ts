@@ -40,7 +40,9 @@ export interface CostBreakdown {
   gasUnits: bigint;
   gasPriceWei: bigint;
   gasCostEth: number;
-  gasCostUsd: number;
+  gasCostUsd: number; // pretul de baza al retelei
+  priorityFeeWei: bigint; // oferta la licitatia pentru ordine, pe unitatea de gas
+  priorityFeeUsd: number; // aceeasi oferta, in total
   infrastructureUsd: number;
   mevExposureUsd: number;
   grossProfitUsd: number; // dupa taxele DEX, inainte de comisionul Aave si de gas
@@ -88,6 +90,6 @@ export interface Opportunity {
 export interface MarketRow {
   routeId: string; pair: string; path: string; strategy: Strategy; dexA: string; dexB: string; dexes: string[];
   buyPrice: number | null; sellPrice: number | null; differenceBps: number; liquidityUsd: number; volumeUsd: number | null;
-  amount: number; assetSymbol: string; priceImpactBps: number | null; estimatedGasUsd: number | null; flashLoanFeeUsd: number; infrastructureUsd: number;
+  amount: number; assetSymbol: string; priceImpactBps: number | null; estimatedGasUsd: number | null; priorityFeeUsd: number; flashLoanFeeUsd: number; infrastructureUsd: number;
   grossProfitUsd: number; netProfitUsd: number; netBps: number; exact: boolean; riskScore: number | null; status: string; updatedAt: number;
 }

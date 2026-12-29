@@ -12,6 +12,8 @@ export const settingsSchema = z.object({
   maxFailedTransactions: z.number().int().min(1).max(20).default(3), // la rand, apoi se opreste singur
   maxPendingTransactions: z.number().int().min(1).max(3).default(1),
   maxGasPriceGwei: z.number().min(0.001).max(10).default(0.5),
+  priorityFeeShareBps: z.number().int().min(0).max(9_500).default(5_000), // cat din castigul peste profitul minim oferim la licitatia pentru ordine
+  maxPriorityFeeUsd: z.number().min(0).max(100).default(2), // plafonul ofertei; o parte din ea se pierde daca tranzactia se anuleaza
   maxOracleDeviationBps: z.number().int().min(10).max(500).default(200),
   opportunityTtlMs: z.number().int().min(250).max(30_000).default(2_000),
   txDeadlineSeconds: z.number().int().min(5).max(300).default(30),
@@ -27,7 +29,7 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>;
 export const defaultSettings = (): Settings => settingsSchema.parse({});
 
-const CEILINGS = ["maxLoanUsd", "maxSlippageBps", "maxPriceImpactBps", "maxDailyGasUsd", "maxDailyExposureUsd", "maxFailedTransactions", "maxPendingTransactions", "maxGasPriceGwei", "maxOracleDeviationBps", "opportunityTtlMs", "txDeadlineSeconds", "maxRiskScore"] as const;
+const CEILINGS = ["maxLoanUsd", "maxSlippageBps", "maxPriceImpactBps", "maxDailyGasUsd", "maxDailyExposureUsd", "maxFailedTransactions", "maxPendingTransactions", "maxGasPriceGwei", "priorityFeeShareBps", "maxPriorityFeeUsd", "maxOracleDeviationBps", "opportunityTtlMs", "txDeadlineSeconds", "maxRiskScore"] as const;
 const FLOORS = ["minNetProfitUsd", "minPoolLiquidityUsd", "minExecutionProbability", "executionLatencyMs"] as const;
 const LISTS = ["tokenWhitelist", "dexWhitelist"] as const;
 /** Setarile care ar fi mai permisive decat cele de acum: un maxim mai mare, un minim mai mic sau ceva nou intr-o lista. */

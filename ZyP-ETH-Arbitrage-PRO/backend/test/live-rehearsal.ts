@@ -93,8 +93,8 @@ export function liveRehearsal(stage: () => Stage) {
 
   it("o repornire nu pastreaza LIVE si regaseste rezultatul unei tranzactii ramase fara raspuns", async () => {
     assert.equal((await activate()).statusCode, 200); assert.equal(engine.mode, "LIVE"); await engine.stop(); await api.close();
-    const [t] = await wins(); await s.db.pool.query("UPDATE transactions SET status='PENDING', confirmed_at=NULL, block_number=NULL, gas_used=NULL, gas_price=NULL, gas_usd=NULL, profit=NULL, loan_fee=NULL, gross_profit_usd=NULL, net_profit_usd=NULL, balance_verified=NULL WHERE hash=$1", [t.hash]); // ca si cum procesul ar fi cazut dupa trimitere
+    const [t] = await wins(); await s.db.pool.query("UPDATE transactions SET status='PENDING', confirmed_at=NULL, block_number=NULL, gas_used=NULL, gas_price=NULL, gas_usd=NULL, profit=NULL, loan_fee=NULL, gross_profit_usd=NULL, net_profit_usd=NULL, priority_fee_usd=NULL, balance_verified=NULL WHERE hash=$1", [t.hash]); // ca si cum procesul ar fi cazut dupa trimitere
     const n = await nonce(); await boot(); assert.equal(engine.mode, "SIMULATION"); const again = await until("rezultatul regasit", async () => (await wins()).find((x) => x.hash === t.hash), s.patience);
-    assert.equal(again.profit, t.profit); assert.equal(again.gas_used, t.gas_used); assert.equal(again.balance_verified, true); assert.equal(await nonce(), n);
+    assert.equal(again.profit, t.profit); assert.equal(again.gas_used, t.gas_used); assert.ok(t.priority_fee_usd > 0 && Math.abs(again.priority_fee_usd / t.priority_fee_usd - 1) < 0.05); assert.equal(again.balance_verified, true); assert.equal(await nonce(), n); // oferta, la pretul ETH de acum
   });
 }

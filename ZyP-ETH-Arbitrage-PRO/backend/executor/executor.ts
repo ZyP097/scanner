@@ -1,10 +1,11 @@
-import { Interface, type Provider, type TransactionReceipt, Wallet } from "ethers";
+import { Interface, keccak256, type TransactionReceipt, Wallet } from "ethers";
 import type { Cache } from "../cache/redis.js";
 import type { Env } from "../config/env.js";
 import { loadArtifact, type NetworkConfig } from "../config/network.js";
 import type { Settings } from "../config/settings.js";
 import type { Database, TransactionRow } from "../db/database.js";
 import { GasEngine } from "../gas-engine/gas.js";
+import { auctionBid } from "../mev-protection/auction.js";
 import type { Metrics } from "../monitoring/metrics.js";
 import type { Oracle } from "../price-engine/oracle.js";
 import type { ExecuteRequest, Lens } from "../profit-engine/lens.js";
@@ -14,7 +15,7 @@ import { pathText } from "../scanner/routes.js";
 import type { Bus } from "../shared/events.js";
 import { log } from "../shared/logger.js";
 import type { Mode, Opportunity } from "../shared/types.js";
-import { dollars, errorText, human, sleep, toNumber } from "../shared/util.js";
+import { dollars, errorText, fromNumber, human, sleep, toNumber } from "../shared/util.js";
 import { ArbitrageContract, type ContractState } from "./contract.js";
 import { buildRequest } from "./request.js";
 
@@ -36,6 +37,7 @@ export class Executor {
   readonly wallet: Wallet | null;
   contract: ArbitrageContract | null = null;
   contractState: ContractState | null = null;
+  private contractReadAt = 0;
   pending = 0;
   private busy = false;
   private nextNonce: number | null = null;
@@ -44,11 +46,11 @@ export class Executor {
 
   constructor(private readonly d: ExecutorDeps) {
     this.wallet = d.env.EXECUTOR_PRIVATE_KEY ? new Wallet(d.env.EXECUTOR_PRIVATE_KEY) : null;
-    if (d.env.CONTRACT_ADDRESS) this.contract = new ArbitrageContract(d.env.CONTRACT_ADDRESS, d.provider as Provider, d.net);
+    if (d.env.CONTRACT_ADDRESS) this.contract = new ArbitrageContract(d.env.CONTRACT_ADDRESS, d.provider, d.net);
   }
 
   async refreshContract(): Promise<ContractState | null> {
-    if (this.contract) this.contractState = await this.contract.state(this.wallet?.address);
+    if (this.contract) { const at = Date.now(); this.contractState = await this.contract.state(this.wallet?.address); this.contractReadAt = at; }
     return this.contractState;
   }
 
@@ -70,65 +72,72 @@ export class Executor {
     this.d.metrics.inc("zyp_opportunities_total", "Oportunități după rezultat", { status, mode: o.mode });
   }
 
-  async handle(o: Opportunity, minProfit: bigint): Promise<void> {
+  async handle(o: Opportunity): Promise<void> {
     this.step(o, "Oportunitate primită", true, `${pathText(o.route)}, ${human(toNumber(o.amount, o.asset.decimals), 6, 0)} ${o.asset.symbol}`);
     if (this.mode === "SIMULATION") { this.step(o, "Trimitere", true, "mod SIMULATION: nu se trimite nimic în rețea"); return this.finish(o, "SIMULATED"); }
     if (this.busy) { this.step(o, "Trimitere", false, "altă tranzacție este în lucru"); return this.finish(o, "EXPIRED"); }
     this.busy = true;
-    try { await this.execute(o, minProfit); } catch (e) { this.step(o, "Eroare", false, errorText(e)); await this.finish(o, "FAILED"); this.d.breaker.failure(errorText(e)); } finally { this.busy = false; }
+    // o eroare de dinainte de trimitere nu este o tranzactie esuata: nu a costat nimic si nu apropie oprirea automata
+    try { await this.execute(o); } catch (e) { this.step(o, "Eroare", false, errorText(e)); await this.finish(o, o.txHash ? "FAILED" : "EXPIRED"); if (o.txHash) this.d.breaker.failure(errorText(e)); else logger.warn(errorText(e)); } finally { this.busy = false; }
   }
 
-  private async execute(o: Opportunity, minProfit: bigint) {
-    const { d } = this, s = d.settings(), mode = this.mode, stop = async (step: string, detail: string, status: Opportunity["status"] = "EXPIRED") => { this.step(o, step, false, detail); await this.finish(o, status); };
+  private async execute(o: Opportunity) {
+    const { d } = this, { asset } = o, s = d.settings(), mode = this.mode, stop = async (step: string, detail: string, status: Opportunity["status"] = "EXPIRED") => { this.step(o, step, false, detail); await this.finish(o, status); };
     if (!this.wallet || !this.contract) return stop("Configurare", "lipsesc portofelul sau contractul", "FAILED");
     if (d.breaker.blocked) return stop("Oprire", d.breaker.reason ?? "execuția este oprită", "REJECTED");
     if (!d.db.ok || !d.cache.ok) return stop("Servicii", "baza de date sau Redis nu răspund; fără evidență nu executăm", "REJECTED");
-    if (!(await d.cache.claim(o.id))) return stop("Duplicat", "oportunitatea este deja în lucru", "REJECTED");
 
-    // starea contractului
-    const c = await this.refreshContract();
+    // Starea contractului se citeste la 30 de secunde. Ce s-a schimbat intre timp prinde simularea de mai jos, care trece chiar prin contract.
+    const c = this.contractState && Date.now() - this.contractReadAt < 60_000 ? this.contractState : await this.refreshContract();
     if (!c?.codeMatches || c.paused || !c.executorAuthorized || !c.adapters.uniswap || !c.adapters.camelot) return stop("Starea contractului", !c?.codeMatches ? "codul nu corespunde" : c.paused ? "contract oprit" : !c.executorAuthorized ? "portofel neautorizat" : "adaptoare lipsă", "REJECTED");
-    const limit = c.limits[o.asset.symbol];
+    const limit = c.limits[asset.symbol];
     if (!limit || o.amount > limit.maxLoan || o.amount > limit.remainingToday) return stop("Limitele contractului", "suma depășește limitele din contract", "REJECTED");
-    this.step(o, "Starea contractului", true, `pornit, volum rămas azi ${human(toNumber(limit.remainingToday, o.asset.decimals), 4, 0)} ${o.asset.symbol}`);
+    this.step(o, "Starea contractului", true, `pornit, volum rămas azi ${human(toNumber(limit.remainingToday, asset.decimals), 4, 0)} ${asset.symbol}`);
 
-    // preturile si lichiditatea de acum
-    const [q] = await d.lens.quote([{ route: o.route, amount: o.amount }]);
+    // Toate citirile deodata: fiecare drum in plus pana la retea este timp in care alt bot poate lua diferenta.
+    const [[q], time, price, balance, today] = await Promise.all([d.lens.quote([{ route: o.route, amount: o.amount }]), this.networkTime(), d.gas.gasPrice(0), d.provider.getBalance(this.wallet.address), d.db.today(mode)]), eth = d.oracle.eth, usd = d.oracle.usd(asset.address);
     if (!q.ok) return stop("Prețurile de acum", q.reason ?? "cotația a eșuat");
-    const profit = q.outs[q.outs.length - 1] - o.amount - q.premium, floor = minProfit > limit.minProfit ? minProfit : limit.minProfit;
-    if (profit < floor) return stop("Prețurile de acum", `diferența a dispărut: ${human(toNumber(profit < 0n ? -profit : profit, o.asset.decimals) * (profit < 0n ? -1 : 1), 6, 0)} ${o.asset.symbol}`);
-    this.step(o, "Prețuri și lichiditate", true, "cotație nouă, împrumutul Aave este disponibil");
+    if (eth === null || usd === null) return stop("Prețurile de acum", "lipsește prețul Chainlink");
+    const number = (v: bigint) => (v < 0n ? -toNumber(-v, asset.decimals) : toNumber(v, asset.decimals)), text = (v: bigint) => `${human(number(v), 6, 0)} ${asset.symbol}`, inUsd = (units: bigint, wei: bigint) => toNumber(units * wei, 18) * eth;
+    const profit = q.outs[q.outs.length - 1] - o.amount - q.premium, profitUsd = number(profit) * usd, server = o.costs.infrastructureUsd;
+    const bid = (units: bigint) => auctionBid({ surplusUsd: profitUsd - inUsd(units, price) - server - s.minNetProfitUsd, shareBps: s.priorityFeeShareBps, maxUsd: s.maxPriorityFeeUsd, units, ethUsd: eth });
+    // profitul minim cerut in contract acopera gasul, oferta si profitul net minim: daca nu se atinge, tranzactia se anuleaza
+    const wanted = fromNumber((s.minNetProfitUsd + inUsd(o.costs.gasUnits, price) + bid(o.costs.gasUnits).usd + server) / usd, asset.decimals), floor = wanted > limit.minProfit ? wanted : limit.minProfit;
+    if (profit < floor) return stop("Prețurile de acum", profit > 0n ? `câștigul de acum, ${text(profit)}, este sub minimul de ${text(floor)}` : "diferența a dispărut");
+    this.step(o, "Prețuri și lichiditate", true, `cotație nouă: ${text(profit)} după comisionul Aave; împrumutul este disponibil`);
 
-    // simularea exacta prin contractul publicat, apoi costul real
-    const time = await this.networkTime(), request: ExecuteRequest = buildRequest({ id: o.id, route: o.route, amount: o.amount, outs: q.outs, minProfit: floor, deadline: time + s.txDeadlineSeconds, slippageBps: s.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
-    const data = abi.encodeFunctionData("execute", [request]), tx = { from: this.wallet.address, to: c.address, data };
-    try { await d.provider.send("eth_call", [tx, "latest"]); } catch (e) { return stop("Simularea tranzacției", d.lens.explain(revertData(e)) || errorText(e)); }
+    // Exact cererea care va fi semnata, rulata prin contractul publicat, din portofelul botului
+    const request: ExecuteRequest = buildRequest({ id: o.id, route: o.route, amount: o.amount, outs: q.outs, minProfit: floor, deadline: time + s.txDeadlineSeconds, slippageBps: s.maxSlippageBps, adapters: { uniswap: c.adapters.uniswap, camelot: c.adapters.camelot } });
+    const data = abi.encodeFunctionData("execute", [request]); let units: bigint;
+    try { units = BigInt(await d.provider.send("eth_estimateGas", [{ from: this.wallet.address, to: c.address, data }, "latest"])); } catch (e) { const raw = revertData(e); return stop("Simularea tranzacției", raw ? d.lens.explain(raw) : errorText(e)); }
     this.step(o, "Simularea tranzacției", true, "reușită prin contractul publicat");
-    const [units, price] = await Promise.all([d.provider.estimateGas(tx), d.gas.gasPrice(0)]), eth = d.oracle.eth, usd = d.oracle.usd(o.asset.address);
-    if (eth === null || usd === null) return stop("Costul tranzacției", "lipsește prețul Chainlink");
-    const gasUsd = toNumber(units * price, 18) * eth, netUsd = toNumber(profit, o.asset.decimals) * usd - gasUsd - o.costs.infrastructureUsd;
+
+    // costul real; portofelul botului trebuie sa aiba in avans gasul la pretul maxim, cu tot cu oferta
+    const gasLimit = (units * 125n) / 100n, affordable = balance / gasLimit - price * 2n; if (affordable < 0n) return stop("Costul tranzacției", "portofelul botului nu are destul ETH pentru gas", "REJECTED");
+    const offered = bid(units).perGasWei, tip = offered < affordable ? offered : affordable, gasUsd = inUsd(units, price), tipUsd = inUsd(units, tip), netUsd = profitUsd - gasUsd - tipUsd - server;
     if (netUsd < s.minNetProfitUsd) return stop("Costul tranzacției", `profit net ${dollars(netUsd)}, sub pragul de ${dollars(s.minNetProfitUsd)}`);
-    this.step(o, "Costul tranzacției", true, `${human(Number(units), 0)} gas, ${dollars(gasUsd)}, profit net ${dollars(netUsd)}`);
-    const today = await d.db.today(this.mode), loanUsd = toNumber(o.amount, o.asset.decimals) * usd;
-    if (today.gasUsd + gasUsd > s.maxDailyGasUsd || today.exposureUsd + loanUsd > s.maxDailyExposureUsd || Number(price) / 1e9 > s.maxGasPriceGwei) return stop("Limitele de risc", "bugetul zilnic sau prețul gasului este depășit", "REJECTED");
+    this.step(o, "Costul tranzacției", true, `${human(Number(units), 0)} gas, ${dollars(gasUsd)}; ofertă pentru ordine ${dollars(tipUsd)}${tip < offered ? ", limitată de ETH-ul din portofel" : ""}; profit net ${dollars(netUsd)}`);
+    const loanUsd = toNumber(o.amount, asset.decimals) * usd;
+    if (today.gasUsd + gasUsd + tipUsd > s.maxDailyGasUsd || today.exposureUsd + loanUsd > s.maxDailyExposureUsd || Number(price) / 1e9 > s.maxGasPriceGwei) return stop("Limitele de risc", "bugetul zilnic sau prețul gasului este depășit", "REJECTED");
     this.step(o, "Limitele de risc", true, "în limite");
 
-    // trimiterea
-    this.nextNonce ??= await d.provider.getTransactionCount(this.wallet.address, "pending");
-    const nonce = this.nextNonce, raw = await this.wallet.signTransaction({ to: c.address, data, nonce, chainId: d.net.chainId, type: 2, gasLimit: (units * 125n) / 100n, maxFeePerGas: price * 2n, maxPriorityFeePerGas: 0n });
-    const { keccak256 } = await import("ethers"), hash = keccak256(raw);
-    // intre verificari si trimitere administratorul putea opri botul; oprirea are intotdeauna ultimul cuvant
+    // Trimiterea. Un singur proces ia o oportunitate, iar oprirea apasata intre timp are intotdeauna ultimul cuvant.
     const halted = () => (d.breaker.blocked ? d.breaker.reason ?? "execuția este oprită" : this.mode !== mode ? "modul de lucru s-a schimbat" : null);
     if (halted()) return stop("Oprire", halted()!, "REJECTED");
-    const row: TransactionRow = { hash, opportunityId: o.id, mode: mode as "TEST" | "LIVE", network: d.net.name, submittedAt: Date.now(), nonce, status: "PENDING", asset: o.asset.symbol, path: pathText(o.route), amount: o.amount, loanUsd };
+    if (!(await d.cache.claim(o.id))) return stop("Duplicat", "oportunitatea este deja în lucru", "REJECTED");
+    this.nextNonce ??= await d.provider.getTransactionCount(this.wallet.address, "pending");
+    const nonce = this.nextNonce, raw = await this.wallet.signTransaction({ to: c.address, data, nonce, chainId: d.net.chainId, type: 2, gasLimit, maxFeePerGas: price * 2n + tip, maxPriorityFeePerGas: tip }), hash = keccak256(raw);
+    const row: TransactionRow = { hash, opportunityId: o.id, mode: mode as "TEST" | "LIVE", network: d.net.name, submittedAt: Date.now(), nonce, status: "PENDING", asset: asset.symbol, path: pathText(o.route), amount: o.amount, loanUsd, priorityFeeWei: tip };
     await d.db.saveTransaction(row); // intai evidenta, apoi trimiterea: dupa o repornire stim ce a plecat
     if (halted()) { row.status = "DROPPED"; row.error = "oprită înainte de trimitere"; row.confirmedAt = Date.now(); await d.db.saveTransaction(row); return stop("Oprire", halted()!, "REJECTED"); }
-    this.inFlight.add(hash);
-    let sendError: string | null = null; try { await this.broadcast(raw, mode); } catch (e) { sendError = errorText(e); }
-    this.nextNonce = nonce + 1; this.pending++; o.txHash = hash;
-    // un raspuns cu eroare nu dovedeste ca tranzactia nu a ajuns in retea: hotaraste receipt-ul, nu raspunsul serverului
-    this.step(o, "Tranzacție trimisă", !sendError, sendError ? `serverul a răspuns cu eroare, verific în rețea: ${sendError}` : hash); await this.finish(o, "SUBMITTED");
-    try { await this.confirm(o, row, request, usd, eth, c, sendError); } finally { this.pending--; this.inFlight.delete(hash); }
+    this.inFlight.add(hash); this.pending++; o.txHash = hash; const after = Date.now() - o.detectedAt; d.metrics.set("zyp_send_latency_ms", "De la detectare la trimitere, ultima tranzacție", after);
+    try {
+      let sendError: string | null = null; try { await this.broadcast(raw, mode); } catch (e) { sendError = errorText(e); }
+      this.nextNonce = nonce + 1;
+      // un raspuns cu eroare nu dovedeste ca tranzactia nu a ajuns in retea: hotaraste receipt-ul, nu raspunsul serverului
+      this.step(o, "Tranzacție trimisă", !sendError, sendError ? `serverul a răspuns cu eroare, verific în rețea: ${sendError}` : `la ${human(after, 0)} ms după detectare, ${hash}`); await this.finish(o, "SUBMITTED");
+      await this.confirm(o, row, request, usd, eth, c, sendError);
+    } finally { this.pending--; this.inFlight.delete(hash); void this.refreshContract().catch((e) => logger.warn(errorText(e))); } // volumul ramas azi s-a schimbat
   }
 
   /** In LIVE trimitem si direct la sequencer. Aceeasi tranzactie semnata nu poate fi executata de doua ori. */
@@ -164,11 +173,12 @@ export class Executor {
   private async settle(o: Opportunity | null, row: TransactionRow, r: TransactionReceipt, asset: string, usd: number, eth: number, recipient: string) {
     const { d } = this, token = Object.values(d.net.tokens).find((t) => t.address.toLowerCase() === asset.toLowerCase())!;
     row.confirmedAt = Date.now(); row.blockNumber = r.blockNumber; row.gasUsed = r.gasUsed; row.gasPrice = r.gasPrice; row.gasUsd = toNumber(r.gasUsed * r.gasPrice, 18) * eth;
+    const tip = row.priorityFeeWei ?? 0n; row.priorityFeeUsd = toNumber(r.gasUsed * (tip < r.gasPrice ? tip : r.gasPrice), 18) * eth;
     d.metrics.inc("zyp_gas_usd_total", "Gas plătit, în USD", { mode: row.mode }, row.gasUsd);
     if (r.status !== 1) {
       row.status = "REVERTED"; row.netProfitUsd = -row.gasUsd; row.error = "tranzacția s-a anulat în rețea";
       await d.db.saveTransaction(row);
-      if (o) { this.step(o, "Confirmare", false, `anulată în blocul ${r.blockNumber}; s-a pierdut doar gasul (${dollars(row.gasUsd)})`); await this.finish(o, "FAILED"); }
+      if (o) { this.step(o, "Confirmare", false, `anulată în blocul ${r.blockNumber}; s-au pierdut doar gasul și oferta (${dollars(row.gasUsd)})`); await this.finish(o, "FAILED"); }
       d.bus.notify("TRADE_FAILED", "warning", `Tranzacție anulată: ${row.path}`, { hash: row.hash, gas: dollars(row.gasUsd), link: `${d.explorer}/tx/${row.hash}` });
       d.breaker.failure("tranzacție anulată în rețea"); return;
     }
@@ -193,7 +203,7 @@ export class Executor {
       if (this.inFlight.has(t.hash)) continue;
       const token = Object.values(this.d.net.tokens).find((x) => x.symbol === t.asset), usd = token ? this.d.oracle.usd(token.address) : null, eth = this.d.oracle.eth;
       if (!token || usd === null || eth === null || !this.contractState?.profitRecipient) continue;
-      const row: TransactionRow = { hash: t.hash, opportunityId: t.opportunity_id, mode: t.mode, network: t.network, submittedAt: +t.submitted_at, nonce: t.nonce, status: "PENDING", asset: t.asset, path: t.path, amount: BigInt(t.amount), loanUsd: t.loan_usd };
+      const row: TransactionRow = { hash: t.hash, opportunityId: t.opportunity_id, mode: t.mode, network: t.network, submittedAt: +t.submitted_at, nonce: t.nonce, status: "PENDING", asset: t.asset, path: t.path, amount: BigInt(t.amount), loanUsd: t.loan_usd, priorityFeeWei: BigInt(t.priority_fee_wei ?? 0) };
       const r = await this.d.provider.getTransactionReceipt(t.hash).catch(() => null);
       if (r) await this.settle(null, row, r, token.address, usd, eth, this.contractState.profitRecipient);
       else if (Date.now() - row.submittedAt > 600_000) { row.status = "DROPPED"; row.error = "fără rezultat după repornire"; row.confirmedAt = Date.now(); await this.d.db.saveTransaction(row); }

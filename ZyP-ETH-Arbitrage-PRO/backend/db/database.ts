@@ -8,6 +8,8 @@ import { toJson } from "../shared/util.js";
 export interface TransactionRow {
   hash: string; opportunityId: string; mode: "TEST" | "LIVE"; network: string; submittedAt: number; confirmedAt?: number; blockNumber?: number; nonce: number;
   status: "PENDING" | "SUCCESS" | "REVERTED" | "REPLACED" | "DROPPED"; asset: string; path: string; amount: bigint; loanFee?: bigint; gasUsed?: bigint; gasPrice?: bigint; profit?: bigint;
+  /** Oferta pentru ordine: pe unitatea de gas, cum a fost semnata, si cat s-a platit cu adevarat. gasUsd le cuprinde pe amandoua. */
+  priorityFeeWei?: bigint; priorityFeeUsd?: number;
   grossProfitUsd?: number; netProfitUsd?: number; gasUsd?: number; loanUsd: number; balanceVerified?: boolean; error?: string;
 }
 const ts = (ms?: number) => (ms === undefined ? null : new Date(ms));
@@ -77,30 +79,33 @@ export class Database {
   }
 
   async saveTransaction(t: TransactionRow) {
-    await this.q(`INSERT INTO transactions (hash, opportunity_id, mode, network, submitted_at, confirmed_at, block_number, nonce, status, asset, path, amount, loan_fee, gas_used, gas_price, profit, gross_profit_usd, net_profit_usd, gas_usd, loan_usd, balance_verified, error)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-      ON CONFLICT (hash) DO UPDATE SET confirmed_at=$6, block_number=$7, status=$9, loan_fee=$13, gas_used=$14, gas_price=$15, profit=$16, gross_profit_usd=$17, net_profit_usd=$18, gas_usd=$19, balance_verified=$21, error=$22`,
+    await this.q(`INSERT INTO transactions (hash, opportunity_id, mode, network, submitted_at, confirmed_at, block_number, nonce, status, asset, path, amount, loan_fee, gas_used, gas_price, profit, gross_profit_usd, net_profit_usd, gas_usd, loan_usd, balance_verified, error, priority_fee_wei, priority_fee_usd)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+      ON CONFLICT (hash) DO UPDATE SET confirmed_at=$6, block_number=$7, status=$9, loan_fee=$13, gas_used=$14, gas_price=$15, profit=$16, gross_profit_usd=$17, net_profit_usd=$18, gas_usd=$19, balance_verified=$21, error=$22, priority_fee_usd=$24`,
     [t.hash, t.opportunityId, t.mode, t.network, ts(t.submittedAt), ts(t.confirmedAt), t.blockNumber ?? null, t.nonce, t.status, t.asset, t.path, t.amount.toString(), t.loanFee?.toString() ?? null, t.gasUsed?.toString() ?? null, t.gasPrice?.toString() ?? null,
-      t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null]);
+      t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null, t.priorityFeeWei?.toString() ?? null, t.priorityFeeUsd ?? null]);
   }
   transactions(limit = 100) { return this.q("SELECT * FROM transactions ORDER BY submitted_at DESC LIMIT $1", [limit]); }
   pendingTransactions() { return this.q("SELECT * FROM transactions WHERE status='PENDING' ORDER BY nonce"); }
-  /** Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile. */
+  /**
+   * Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile.
+   * In bugetul de gas nu intra oferta unei tranzactii reusite: ea este o parte din castig, nu o cheltuiala. La cele anulate intra tot.
+   */
   async today(mode: string): Promise<{ gasUsd: number; exposureUsd: number; trades30: number }> {
-    const [r] = await this.q("SELECT coalesce(sum(gas_usd),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure, (SELECT count(*) FROM transactions WHERE mode=$1 AND status='SUCCESS' AND submitted_at > now() - interval '30 days') AS trades30 FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
+    const [r] = await this.q("SELECT coalesce(sum(gas_usd - CASE WHEN status='SUCCESS' THEN coalesce(priority_fee_usd,0) ELSE 0 END),0) AS gas, coalesce(sum(loan_usd) FILTER (WHERE status IN ('PENDING','SUCCESS')),0) AS exposure, (SELECT count(*) FROM transactions WHERE mode=$1 AND status='SUCCESS' AND submitted_at > now() - interval '30 days') AS trades30 FROM transactions WHERE mode=$1 AND submitted_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [mode]);
     return { gasUsd: Number(r.gas), exposureUsd: Number(r.exposure), trades30: Number(r.trades30) };
   }
 
   /** Numai LIVE conteaza ca realizat. Simularile sunt numarate separat, cu eticheta lor. */
   async analytics() {
-    const [live] = await this.q(`SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed, coalesce(sum(loan_usd) FILTER (WHERE status='SUCCESS'),0) AS volume, coalesce(sum(gas_usd),0) AS gas,
+    const [live] = await this.q(`SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed, coalesce(sum(loan_usd) FILTER (WHERE status='SUCCESS'),0) AS volume, coalesce(sum(gas_usd),0) AS gas, coalesce(sum(priority_fee_usd),0) AS bids,
       coalesce(sum(net_profit_usd) FILTER (WHERE status='SUCCESS' AND balance_verified),0) - coalesce(sum(gas_usd) FILTER (WHERE status='REVERTED'),0) AS net FROM transactions WHERE mode='LIVE'`);
     const period = async (unit: string) => Number((await this.q("SELECT coalesce(sum(net_usd),0) AS v FROM daily_profit WHERE day >= date_trunc($1, now())", [unit]))[0].v);
     const [sim] = await this.q("SELECT count(*)::int AS total, count(*) FILTER (WHERE status='SIMULATED')::int AS passed, count(*) FILTER (WHERE status='REJECTED')::int AS rejected, max(net_profit_usd) AS best, coalesce(sum(net_profit_usd) FILTER (WHERE status='SIMULATED'),0) AS estimated FROM opportunities WHERE mode='SIMULATION'");
     const [test] = await this.q("SELECT count(*) FILTER (WHERE status='SUCCESS')::int AS successful, count(*) FILTER (WHERE status='REVERTED')::int AS failed FROM transactions WHERE mode='TEST'");
     const total = live.successful + live.failed;
     return {
-      live: { realizedProfitUsd: Number(live.net), dailyUsd: await period("day"), weeklyUsd: await period("week"), monthlyUsd: await period("month"), volumeUsd: Number(live.volume), flashLoans: live.successful, gasUsd: Number(live.gas), averageNetUsd: live.successful ? Number(live.net) / live.successful : null, successful: live.successful, failed: live.failed, successRate: total ? live.successful / total : null },
+      live: { realizedProfitUsd: Number(live.net), dailyUsd: await period("day"), weeklyUsd: await period("week"), monthlyUsd: await period("month"), volumeUsd: Number(live.volume), flashLoans: live.successful, gasUsd: Number(live.gas), bidsUsd: Number(live.bids), averageNetUsd: live.successful ? Number(live.net) / live.successful : null, successful: live.successful, failed: live.failed, successRate: total ? live.successful / total : null },
       test: { successful: test.successful, failed: test.failed },
       simulation: { opportunities: sim.total, passedAllChecks: sim.passed, rejected: sim.rejected, bestNetUsd: sim.best === null ? null : Number(sim.best), estimatedNetUsd: Number(sim.estimated) },
       daily: (await this.q("SELECT * FROM daily_profit ORDER BY day DESC LIMIT 90")).map((d) => ({ day: +d.day, netUsd: Number(d.net_usd), gasUsd: Number(d.gas_usd), volumeUsd: Number(d.volume_usd), successful: Number(d.successful), failed: Number(d.failed) })).reverse(),

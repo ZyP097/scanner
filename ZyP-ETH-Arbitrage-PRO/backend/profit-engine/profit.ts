@@ -1,4 +1,5 @@
 import type { GasEstimate } from "../gas-engine/gas.js";
+import type { Bid } from "../mev-protection/auction.js";
 import type { Oracle } from "../price-engine/oracle.js";
 import { chain, impactBps, legCurve } from "../price-engine/amm.js";
 import type { CostBreakdown, PoolState, Route } from "../shared/types.js";
@@ -7,12 +8,12 @@ import { toNumber } from "../shared/util.js";
 export const minOut = (quoted: bigint, slippageBps: number) => (quoted * BigInt(10_000 - slippageBps) + 9_999n) / 10_000n;
 
 /**
- * Profit net = valoarea finala - imprumut - comision Aave - gas - alte costuri.
+ * Profit net = valoarea finala - imprumut - comision Aave - gas - oferta la licitatia pentru ordine - alte costuri.
  * Taxele DEX si impactul asupra pretului sunt deja in valoarea finala, fiindca aceasta vine din schimburi reale;
  * le aratam separat doar ca informatie si nu le scadem a doua oara.
  */
 export function computeCosts(input: {
-  route: Route; amount: bigint; outs: bigint[]; premium: bigint; gas: GasEstimate; states: Map<string, PoolState>; oracle: Oracle;
+  route: Route; amount: bigint; outs: bigint[]; premium: bigint; gas: GasEstimate; bid: Bid; states: Map<string, PoolState>; oracle: Oracle;
   slippageBps: number; minProfitAsset: bigint; infrastructureUsd: number;
 }): CostBreakdown {
   const { route, amount, outs, premium, gas, states, oracle } = input, asset = route.asset, d = asset.decimals;
@@ -33,10 +34,10 @@ export function computeCosts(input: {
   return {
     loanAmount: amount, finalAmount, flashLoanFee: premium, flashLoanFeeBps: Number((premium * 1_000_000n) / amount) / 100,
     dexFeesUsd, priceImpactBps, slippageReserveUsd,
-    gasUnits: gas.units, gasPriceWei: gas.priceWei, gasCostEth, gasCostUsd,
+    gasUnits: gas.units, gasPriceWei: gas.priceWei, gasCostEth, gasCostUsd, priorityFeeWei: input.bid.perGasWei, priorityFeeUsd: input.bid.usd,
     infrastructureUsd: input.infrastructureUsd,
     mevExposureUsd: Math.max(0, Math.min(slippageReserveUsd, spare)), // sub profitul minim contractul anuleaza oricum tranzactia
-    grossProfitUsd: inUsd(gross), netProfitAsset: afterLoan, netProfitUsd: inUsd(afterLoan) - gasCostUsd - input.infrastructureUsd,
+    grossProfitUsd: inUsd(gross), netProfitAsset: afterLoan, netProfitUsd: inUsd(afterLoan) - gasCostUsd - input.bid.usd - input.infrastructureUsd,
     priceSource: `${oracle.price(asset.address)!.description}, actualizat ${new Date(oracle.price(asset.address)!.updatedAt * 1000).toISOString()}`,
   };
 }

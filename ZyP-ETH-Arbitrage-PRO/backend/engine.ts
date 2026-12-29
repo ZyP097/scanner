@@ -9,6 +9,7 @@ import { Executor, revertData } from "./executor/executor.js";
 import { CONFIRMATION_PHRASE, type GateItem, liveChecklist } from "./executor/live-gate.js";
 import { buildRequest, opportunityId } from "./executor/request.js";
 import { GasEngine } from "./gas-engine/gas.js";
+import { auctionBid } from "./mev-protection/auction.js";
 import { assessMev, checkSequencerEndpoint } from "./mev-protection/mev.js";
 import { Metrics } from "./monitoring/metrics.js";
 import { verifyNetworkAddresses } from "./monitoring/addresses.js";
@@ -188,7 +189,7 @@ export class Engine {
       if (fresh && this.db.ok) await this.db.setOpportunityStatus(o.id, o.status, o.timeline).catch((x) => logger.warn(errorText(x)));
     }
     if (!best || (this.mode === "SIMULATION" && !best.fresh)) return; // in simulare, o diferenta care persista se numara o singura data
-    await this.executor.handle(best.o, best.minProfit);
+    await this.executor.handle(best.o);
     if (best.o.status === "CONFIRMED") this.cooldown.clear(); // preturile s-au schimbat: cautam din nou imediat
   }
   /** Pe un fork local ceasul retelei poate fi inaintea ceasului nostru; pe Arbitrum ajunge ora ultimului bloc. */
@@ -217,10 +218,12 @@ export class Engine {
   // ---------- o oportunitate, de la estimare la decizie ----------
   /** Costul lunar al serverului, impartit la tranzactiile reusite din ultimele 30 de zile (cel putin una pe zi). */
   private infrastructureShare(trades30: number) { return this.env.INFRASTRUCTURE_USD_PER_MONTH / Math.max(30, trades30); }
+  /** Oferta la licitatia pentru ordine, din ce ramane dupa toate celelalte costuri. */
+  private bid(netUsd: number, units: bigint, ethUsd: number) { const s = this.settings; return auctionBid({ surplusUsd: netUsd - s.minNetProfitUsd, shareBps: s.priorityFeeShareBps, maxUsd: s.maxPriorityFeeUsd, units, ethUsd }); }
   private maxLoan(symbol: string, usd: number) { return Math.min(this.settings.maxLoanUsd / usd, Number(this.net.loanAssets[symbol].maxLoan)); }
 
   /** Intoarce null daca, la schimburile reale, diferenta nu acopera nici macar comisionul Aave. fresh = nu a mai fost inregistrata. */
-  async process(e: RouteEstimate, blockNumber: number | null): Promise<{ o: Opportunity; minProfit: bigint; fresh: boolean } | null> {
+  async process(e: RouteEstimate, blockNumber: number | null): Promise<{ o: Opportunity; fresh: boolean } | null> {
     const detectedAt = Date.now(), { route } = e, asset = route.asset, usd = this.oracle.usd(asset.address), eth = this.oracle.eth;
     if (usd === null || eth === null) return null;
     const cap = this.maxLoan(asset.symbol, usd), sizes = [...new Set([0.2, 0.4, 0.6, 0.8, 1, 1.25].map((k) => fromNumber(Math.min(cap, e.optimalAmount * k), asset.decimals)))].filter((v) => v > 0n);
@@ -233,17 +236,18 @@ export class Engine {
     const c = this.executor.contractState?.adapters, adapters = c?.uniswap && c?.camelot ? { uniswap: c.uniswap, camelot: c.camelot } : ZERO_ADAPTERS;
     const floor = fromNumber(Number(this.net.loanAssets[asset.symbol].minProfit), asset.decimals), deadline = (await this.networkTime()) + s.txDeadlineSeconds;
     const request = (minProfit: bigint) => buildRequest({ id, route, amount, outs: q.outs, minProfit, deadline, slippageBps: s.maxSlippageBps, adapters });
-    const sim = await this.lens.simulate(route, request(1n), { maxSlippageBps: s.maxSlippageBps, maxPriceDeviationBps: this.net.limits.maxPriceDeviationBps });
-    const data = this.lens.contract.encodeFunctionData("execute", [request(floor)]), gas = await this.gas.estimate(this.executor.contract?.address ?? ZERO_ADAPTERS.uniswap, data, sim.gasUsed);
-    // profitul minim cerut in contract acopera si gasul: daca nu se atinge, tranzactia se anuleaza
-    const gasUsd = toNumber(gas.costWei, 18) * eth, wanted = fromNumber((s.minNetProfitUsd + gasUsd + this.infrastructureUsd) / usd, asset.decimals), minProfit = wanted > floor ? wanted : floor;
-    const today = this.db.ok ? await this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0, trades30: 0 }; this.infrastructureUsd = this.infrastructureShare(today.trades30);
-    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: minProfit, infrastructureUsd: this.infrastructureUsd });
+    const data = this.lens.contract.encodeFunctionData("execute", [request(floor)]), simulation = this.lens.simulate(route, request(1n), { maxSlippageBps: s.maxSlippageBps, maxPriceDeviationBps: this.net.limits.maxPriceDeviationBps });
+    const [sim, gas, today] = await Promise.all([simulation, this.gas.estimate(this.executor.contract?.address ?? ZERO_ADAPTERS.uniswap, data, simulation.then((x) => x.gasUsed)), this.db.ok ? this.db.today(this.mode) : { gasUsd: 0, exposureUsd: 0, trades30: 0 }]);
+    this.infrastructureUsd = this.infrastructureShare(today.trades30);
+    // profitul minim cerut in contract acopera gasul si oferta pentru ordine: daca nu se atinge, tranzactia se anuleaza
+    const gasUsd = toNumber(gas.costWei, 18) * eth, bid = this.bid(toNumber(bestNet, asset.decimals) * usd - gasUsd - this.infrastructureUsd, gas.units, eth), wanted = fromNumber((s.minNetProfitUsd + gasUsd + bid.usd + this.infrastructureUsd) / usd, asset.decimals);
+    const costs = computeCosts({ route, amount, outs: q.outs, premium: q.premium, gas, bid, states: this.states, oracle: this.oracle, slippageBps: s.maxSlippageBps, minProfitAsset: wanted > floor ? wanted : floor, infrastructureUsd: this.infrastructureUsd });
     if (costs.netProfitUsd < -0.5 * gasUsd) return null; // nu acopera nici jumatate din gas: zgomot, nu oportunitate
     const amountText = `${human(toNumber(amount, asset.decimals), asset.decimals === 6 ? 2 : 4)} ${asset.symbol}`, anomalies = route.legs.map((l) => this.anomalies.get(l.pool.id)?.text).filter((x): x is string => !!x);
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
     const loanUsd = toNumber(amount, asset.decimals) * usd;
-    const risk = assess({ mode: this.mode, settings: s, route, costs, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
+    const contractMinProfit = this.executor.contractState?.limits[asset.symbol]?.minProfit ?? floor;
+    const risk = assess({ mode: this.mode, settings: s, route, costs, contractMinProfit, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
     const mev = assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT);
     const o: Opportunity = { id, detectedAt, blockNumber: block, route, strategy: route.strategy, asset, amount, outs: q.outs, costs, risk, ai, status: risk.approved ? "APPROVED" : "REJECTED", mode: this.mode, timeline: [
       { step: "Detectată", at: detectedAt, ok: true, detail: `diferență de ${percent(e.marginBps, 3)} după taxele DEX` },
@@ -253,14 +257,14 @@ export class Engine {
     ] };
     const key = this.gapKey(e), signature = `${o.mode}|${o.status}|${risk.checks.filter((x) => !x.ok).map((x) => x.id).join()}`, before = this.known.get(key);
     const fresh = !before || before.signature !== signature || Math.abs(costs.netProfitUsd - before.netUsd) > 0.25 * Math.abs(before.netUsd) + 0.01;
-    if (!fresh && !(risk.approved && this.mode !== "SIMULATION")) return { o, minProfit, fresh };
+    if (!fresh && !(risk.approved && this.mode !== "SIMULATION")) return { o, fresh };
     this.known.set(key, { signature, netUsd: costs.netProfitUsd });
     this.bus.emit("opportunity", o);
     if (this.db.ok) await this.db.saveOpportunity(o, pathText(route), toNumber(q.premium, asset.decimals) * usd).catch((x) => logger.warn(errorText(x)));
     const info = { net: dollars(costs.netProfitUsd), suma: amountText, mod: this.mode, stare: o.status };
     if (costs.netProfitUsd >= s.highProfitUsd) this.bus.notify("HIGH_PROFIT_OPPORTUNITY", "info", `${pathText(route)}, bloc ${block}`, info); else if (costs.netProfitUsd > 0) this.bus.notify("OPPORTUNITY_DETECTED", "info", `${pathText(route)}, bloc ${block}`, info);
     if (!risk.approved) this.metrics.inc("zyp_opportunities_total", "Oportunități după rezultat", { status: "REJECTED", mode: this.mode });
-    return { o, minProfit, fresh: true };
+    return { o, fresh: true };
   }
 
   // ---------- tabelul pietei, cu cotatii exacte ----------
@@ -280,11 +284,11 @@ export class Engine {
     items.forEach(({ e, usd, amount }, i) => {
       const q = quotes[i], { route } = e, a = toNumber(amount, route.asset.decimals);
       if (!q.ok) { const why = `${pathText(route)}: ${q.reason}`; this.quoteFailures[why] = (this.quoteFailures[why] ?? 0) + 1; return; }
-      const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, gasUsd = toNumber((q.gasUsed + CONTRACT_OVERHEAD + 30_000n) * price, 18) * eth;
+      const outs = q.outs.map((v, k) => toNumber(v, route.legs[k].tokenOut.decimals)), final = outs[outs.length - 1], gross = (final - a) * usd, fee = toNumber(q.premium, route.asset.decimals) * usd, units = q.gasUsed + CONTRACT_OVERHEAD + 30_000n, gasUsd = toNumber(units * price, 18) * eth;
       const curves = route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? legCurve(l, s) : null; }), impact = curves.every(Boolean) ? impactBps(curves.slice(1).reduce((c, m) => chain(c!, m!), curves[0])!, a) : null;
       const two = route.legs.length === 2, stable = route.asset.symbol !== "WETH", buy = two ? (stable ? a / outs[0] : outs[0] / final) : null, sell = two ? (stable ? final / outs[0] : outs[0] / a) : null;
-      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), net = gross - fee - gasUsd - this.infrastructureUsd;
-      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, dexes: route.legs.map((l) => l.pool.label), buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, infrastructureUsd: this.infrastructureUsd, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
+      const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), beforeBid = gross - fee - gasUsd - this.infrastructureUsd, bidUsd = eth ? this.bid(beforeBid, units, eth).usd : 0, net = beforeBid - bidUsd;
+      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, dexes: route.legs.map((l) => l.pool.label), buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, priorityFeeUsd: bidUsd, flashLoanFeeUsd: fee, infrastructureUsd: this.infrastructureUsd, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
     });
     this.bus.emit("market"); await this.cache.put("market", this.marketRows(), 60);
   }

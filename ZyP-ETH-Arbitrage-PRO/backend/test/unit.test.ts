@@ -13,6 +13,7 @@ import { defaultSettings, looserThan, settingsSchema } from "../config/settings.
 import { opportunityId } from "../executor/request.js";
 import { liveChecklist } from "../executor/live-gate.js";
 import { loadNetwork } from "../config/network.js";
+import { auctionBid } from "../mev-protection/auction.js";
 import { Alerts } from "../monitoring/alerts.js";
 import { chain, impactBps, legCurve, marginBps, optimalInput, output, virtualReserves } from "../price-engine/amm.js";
 import { minOut } from "../profit-engine/profit.js";
@@ -124,14 +125,27 @@ describe("Blocuri noi prin WebSocket", () => {
   });
 });
 
+describe("Licitatia pentru ordine", () => {
+  const offer = (surplusUsd: number, p: Partial<Parameters<typeof auctionBid>[0]> = {}) => auctionBid({ surplusUsd, shareBps: 5_000, maxUsd: 2, units: 600_000n, ethUsd: 1_550, ...p });
+  it("ofera o parte din castigul de peste minim, pana la plafon", () => {
+    assert.ok(Math.abs(offer(1).usd - 0.5) < 1e-4); assert.ok(Math.abs(offer(100).usd - 2) < 1e-4); assert.ok(Math.abs(offer(1, { shareBps: 9_000 }).usd - 0.9) < 1e-4);
+    const b = offer(1); assert.ok(Math.abs(Number(b.perGasWei) * 600_000 * 1_550 / 1e18 - b.usd) < 1e-9); // aceeasi suma, pe unitatea de gas
+  });
+  it("fara castig peste minim nu ofera nimic, iar profitul net nu coboara niciodata sub minim", () => {
+    for (const s of [0, -1, -50]) assert.deepEqual(offer(s), { perGasWei: 0n, usd: 0 }); assert.equal(offer(1, { units: 0n }).perGasWei, 0n);
+    const rnd = lcg(3); for (let i = 0; i < 500; i++) { const surplus = rnd() * 50, b = offer(surplus, { shareBps: Math.floor(rnd() * 9_500), maxUsd: rnd() * 100 }); assert.ok(b.usd <= surplus && b.usd >= 0); }
+  });
+});
+
 describe("Risk Manager", () => {
-  const costs = (o: Partial<CostBreakdown> = {}): CostBreakdown => ({ loanAmount: 1n, finalAmount: 2n, flashLoanFee: 0n, flashLoanFeeBps: 5, dexFeesUsd: 1, priceImpactBps: 10, slippageReserveUsd: 1, gasUnits: 1n, gasPriceWei: 20_000_000n, gasCostEth: 0, gasCostUsd: 0.02, infrastructureUsd: 0, mevExposureUsd: 0, grossProfitUsd: 5, netProfitUsd: 3, netProfitAsset: 1n, priceSource: "", ...o });
+  const costs = (o: Partial<CostBreakdown> = {}): CostBreakdown => ({ loanAmount: 1n, finalAmount: 2n, flashLoanFee: 0n, flashLoanFeeBps: 5, dexFeesUsd: 1, priceImpactBps: 10, slippageReserveUsd: 1, gasUnits: 1n, gasPriceWei: 20_000_000n, gasCostEth: 0, gasCostUsd: 0.02, priorityFeeWei: 0n, priorityFeeUsd: 0.2, infrastructureUsd: 0, mevExposureUsd: 0, grossProfitUsd: 5, netProfitUsd: 3, netProfitAsset: 1n, priceSource: "", ...o });
   const ai = (o: Partial<AiAnalysis> = {}): AiAnalysis => ({ classification: "", executionProbability: 0.9, probabilityInterval: null, method: "", samples: 100, recommendation: "", anomalies: [], volatilityBpsPerMin: 2, survivalMs: { median: 1, samples: 1 }, ...o });
   const route = { id: "r", asset: WETH, strategy: "DIRECT" as const, legs: [{ pool: pool("a", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }, { pool: pool("b", "CAMELOT_V3", WETH, USDC, 50_000), tokenIn: USDC, tokenOut: WETH }] };
-  const base = (): RiskContext => ({ mode: "LIVE", settings: defaultSettings(), route, costs: costs(), ai: ai(), loanUsd: 1_000, ageMs: 100, simulation: { ok: true, reason: null }, deviationsBps: [5, -20], sequencerUp: true, emergencyStop: false, breakerOpen: false, today: { gasUsd: 0, exposureUsd: 0 }, failedInARow: 0, pending: 0, states: new Map() });
+  const base = (): RiskContext => ({ mode: "LIVE", settings: defaultSettings(), route, costs: costs(), contractMinProfit: 1n, ai: ai(), loanUsd: 1_000, ageMs: 100, simulation: { ok: true, reason: null }, deviationsBps: [5, -20], sequencerUp: true, emergencyStop: false, breakerOpen: false, today: { gasUsd: 0, exposureUsd: 0 }, failedInARow: 0, pending: 0, states: new Map() });
   it("aproba o oportunitate buna", () => { const r = assess(base()); assert.deepEqual(r.reasons, []); assert.equal(r.approved, true); assert.equal(Math.round(r.factors.reduce((a, f) => a + f.points, 0)), r.score); });
   const cases: [string, string, Partial<RiskContext>][] = [
-    ["profit sub prag", "profit", { costs: costs({ netProfitUsd: 0.1 }) }], ["imprumut prea mare", "loan", { loanUsd: 30_000 }], ["impact prea mare", "impact", { costs: costs({ priceImpactBps: 150 }) }], ["gas prea scump", "gasPrice", { costs: costs({ gasPriceWei: 2_000_000_000n }) }],
+    ["profit sub prag", "profit", { costs: costs({ netProfitUsd: 0.1 }) }], ["castig sub minimul din contract", "contractMinimum", { contractMinProfit: 2n }], ["incercarile pierdute costa mai mult decat castiga", "expected", { costs: costs({ netProfitUsd: 0.6, priorityFeeUsd: 2 }), ai: ai({ executionProbability: 0.6 }) }],
+    ["oferta trece de bugetul zilnic", "gasBudget", { costs: costs({ priorityFeeUsd: 5 }) }], ["imprumut prea mare", "loan", { loanUsd: 30_000 }], ["impact prea mare", "impact", { costs: costs({ priceImpactBps: 150 }) }], ["gas prea scump", "gasPrice", { costs: costs({ gasPriceWei: 2_000_000_000n }) }],
     ["buget de gas epuizat", "gasBudget", { today: { gasUsd: 4.99, exposureUsd: 0 } }], ["expunere zilnica depasita", "exposure", { today: { gasUsd: 0, exposureUsd: 249_500 } }], ["prea multe esecuri", "failures", { failedInARow: 3 }], ["tranzactie in asteptare", "pending", { pending: 1 }],
     ["pret departe de Chainlink", "oracle", { deviationsBps: [0, 350] }], ["sequencer oprit", "sequencer", { sequencerUp: false }], ["sequencer necunoscut", "sequencer", { sequencerUp: null }], ["simulare esuata", "simulation", { simulation: { ok: false, reason: "InsufficientProfit" } }], ["oportunitate veche", "age", { ageMs: 5_000 }],
     ["oprire de urgenta", "emergency", { emergencyStop: true }], ["siguranta declansata", "breaker", { breakerOpen: true }], ["anomalie de pret", "anomaly", { ai: ai({ anomalies: ["x"] }) }], ["sansa mica", "probability", { ai: ai({ executionProbability: 0.2 }) }], ["sansa necunoscuta in LIVE", "probability", { ai: ai({ executionProbability: null }) }],
@@ -168,7 +182,7 @@ describe("Configurare si LIVE", () => {
   it("in LIVE nimic nu poate deveni mai permisiv: maxime, minime si liste", () => {
     const now = defaultSettings(), looser = (p: Partial<typeof now>) => looserThan({ ...now, ...p }, now); assert.deepEqual(looser({}), []);
     for (const [k, v] of Object.entries(now)) { // fiecare setare numerica este ori un maxim, ori un minim; pragurile de anuntare nu tin de risc
-      if (typeof v !== "number" || k === "highProfitUsd") continue; const up = looser({ [k]: v * 1.5 + 1 }), down = looser({ [k]: v / 2 }); assert.deepEqual([...up, ...down], [k], k); assert.equal(up.length === 1, k.startsWith("max") || k === "opportunityTtlMs" || k === "txDeadlineSeconds", k);
+      if (typeof v !== "number" || k === "highProfitUsd") continue; const up = looser({ [k]: v * 1.5 + 1 }), down = looser({ [k]: v / 2 }); assert.deepEqual([...up, ...down], [k], k); assert.equal(up.length === 1, k.startsWith("max") || ["opportunityTtlMs", "txDeadlineSeconds", "priorityFeeShareBps"].includes(k), k);
     }
     assert.deepEqual(looser({ dexWhitelist: ["UNISWAP_V3"], tokenWhitelist: ["WETH"] }), []); assert.deepEqual(looser({ tokenWhitelist: [...now.tokenWhitelist, "NOU"] }), ["tokenWhitelist"]);
   });
