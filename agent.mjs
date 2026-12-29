@@ -21,6 +21,7 @@ async function child({key,list,px,rpcs,minutes,self,wide}){
       if(!end){
         if(!await G.wrapOK()){s.lastErr="moneda rețelei nu poate fi folosită în simulare";break}
         if(main)await G.ready();
+        if(wide){const a=await G.active(),have=new Set(list.map(o=>o.a)),extra=a.list.filter(o=>!have.has(o.a));log(N.name,"active in 12 ore:",a.total,"fonduri, noi",extra.length,"ferestre esuate",a.bad+"/"+a.windows);list=[...list,...extra]}
         const got=await G.adopt(list,px);G.prune();if(!G.pools().length){s.lastErr="niciun fond utilizabil din "+list.length;break}
         await G.bench();
         Object.assign(s,{servers:G.ranked.map(x=>({h:host(x.u),ms:x.ms,u:x.u})),nTok:G.markets.length,pools:G.pools().length,block:Math.round(C.block),hold:C.hold,simOK:G.simOK});
