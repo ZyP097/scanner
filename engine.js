@@ -372,7 +372,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       ps.push(p);
     }
     await read(ps,"latest");
-    const min=3000/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
+    const min=(G.wide?500:3000)/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
     for(const p of nat){p.y.pools.push(p)}
     const crs=await proof(ps.filter(p=>{
       if(p.x===ETH)return false;
