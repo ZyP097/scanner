@@ -11,6 +11,9 @@ export async function connect(name: "local" | "lens" = "local") {
   return { ethers: connection.ethers, helpers: connection.networkHelpers, connection };
 }
 
+/** Contractul vazut de alt semnatar. */
+export const on = (contract: any, signer: any): any => contract.connect(signer);
+
 export const encodeFee = (ethers: HardhatEthers, fee: number) => ethers.AbiCoder.defaultAbiCoder().encode(["uint24"], [fee]);
 export const encodeVersion = (ethers: HardhatEthers, version: number) => ethers.AbiCoder.defaultAbiCoder().encode(["uint8"], [version]);
 

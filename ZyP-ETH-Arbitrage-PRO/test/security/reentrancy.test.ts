@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { connect, deploySystem, DAY, type System } from "../helpers/system.js";
+import { connect, deploySystem, DAY, on, type System } from "../helpers/system.js";
 
 const { ethers, helpers } = await connect();
 let s: System, evil: any, route: any;
@@ -21,7 +21,7 @@ describe("Reentrancy", () => {
     const inner = await s.request(s.cheapFirst, s.e18(1)), outer = await s.request(route, s.e18(1));
     await s.zyp.grantRole(await s.zyp.EXECUTOR_ROLE(), evil.target);
     await evil.arm(s.zyp.target, s.zyp.target, s.zyp.interface.encodeFunctionData("execute", [inner]));
-    await s.zyp.connect(s.executor).execute(outer);
+    await on(s.zyp, s.executor).execute(outer);
     expect(await evil.attempts()).to.equal(1n);
     expect(await evil.lastCallOk()).to.equal(false);
     expect((await evil.lastCallResult()).slice(0, 10)).to.equal(s.zyp.interface.getError("ReentrancyGuardReentrantCall")!.selector);
@@ -31,22 +31,22 @@ describe("Reentrancy", () => {
   it("callback-ul Aave nu poate fi apelat din mijlocul arbitrajului", async () => {
     const outer = await s.request(route, s.e18(1));
     await evil.arm(s.zyp.target, s.zyp.target, s.zyp.interface.encodeFunctionData("executeOperation", [s.weth.target, 1n, 0n, s.zyp.target, "0x"]));
-    await s.zyp.connect(s.executor).execute(outer);
+    await on(s.zyp, s.executor).execute(outer);
     expect((await evil.lastCallResult()).slice(0, 10)).to.equal(s.zyp.interface.getError("CallerNotPool")!.selector);
   });
 
   it("un al doilea imprumut cerut prin pool, in timpul arbitrajului, este respins", async () => {
     const outer = await s.request(route, s.e18(1));
     await evil.arm(s.pool.target, s.zyp.target, s.pool.interface.encodeFunctionData("flashLoanSimple", [s.zyp.target, s.weth.target, 1n, "0x", 0]));
-    await s.zyp.connect(s.executor).execute(outer);
+    await on(s.zyp, s.executor).execute(outer);
     expect(await evil.lastCallOk()).to.equal(false);
     expect((await evil.lastCallResult()).slice(0, 10)).to.equal(s.zyp.interface.getError("InitiatorNotSelf")!.selector);
   });
 
   it("dupa atac, contractul functioneaza normal", async () => {
     await evil.arm(s.zyp.target, s.zyp.target, "0x12345678");
-    await s.zyp.connect(s.executor).execute(await s.request(route, s.e18(1)));
-    await s.zyp.connect(s.executor).execute(await s.request(s.cheapFirst, s.e18(1)));
+    await on(s.zyp, s.executor).execute(await s.request(route, s.e18(1)));
+    await on(s.zyp, s.executor).execute(await s.request(s.cheapFirst, s.e18(1)));
     expect(await s.weth.balanceOf(s.zyp.target)).to.equal(0n);
   });
 });

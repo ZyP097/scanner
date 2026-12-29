@@ -33,10 +33,16 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
-      - name: Alege un server RPC public
-        run: echo "ARBITRUM_FORK_RPC_URL=$(node scripts/pick-rpc.mjs)" >> "$GITHUB_ENV"
+      - name: RPC local peste mai multe servere publice
+        run: |
+          nohup node scripts/rpc-proxy.mjs 8599 > rpc-proxy.log 2>&1 &
+          echo "ARBITRUM_FORK_RPC_URL=http://127.0.0.1:8599" >> "$GITHUB_ENV"
+          sleep 2
+          curl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8599
       - run: npm run test:fork
       - run: npx hardhat run scripts/verify-addresses.ts --network fork
+      - if: always()
+        run: curl -sS http://127.0.0.1:8599
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: adrese, path: ZyP-ETH-Arbitrage-PRO/docs/ADRESE.md, if-no-files-found: ignore }

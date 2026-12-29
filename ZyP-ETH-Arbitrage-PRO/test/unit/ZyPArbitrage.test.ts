@@ -1,11 +1,11 @@
 import { expect } from "chai";
-import { connect, deploySystem, encodeFee, encodeVersion, DAY, type System } from "../helpers/system.js";
+import { connect, deploySystem, encodeFee, encodeVersion, DAY, on, type System } from "../helpers/system.js";
 
 const { ethers, helpers } = await connect();
 const fixture = async () => deploySystem(ethers);
 let s: System;
 beforeEach(async () => { s = await helpers.loadFixture(fixture); });
-const run = (r: any, signer = s.executor) => s.zyp.connect(signer).execute(r);
+const run = (r: any, signer = s.executor) => on(s.zyp, signer).execute(r);
 
 describe("Flash Loan Success", () => {
   it("imprumuta, face doua schimburi, ramboursa si trimite profitul la trezorerie", async () => {
@@ -236,7 +236,7 @@ describe("Unauthorized Execution", () => {
     await expect(attack.forceLoan(s.pool.target, s.zyp.target, s.weth.target, 1n, "0x")).to.be.revertedWithCustomError(s.zyp, "InitiatorNotSelf");
   });
   it("configurarea este rezervata administratorului", async () => {
-    const z = s.zyp.connect(s.executor), a = s.attacker.address;
+    const z = on(s.zyp, s.executor), a = s.attacker.address;
     const calls = [
       () => z.approveToken(s.weth.target, s.ethFeed.target, DAY), () => z.revokeToken(s.weth.target),
       () => z.approveAdapter(s.uniAdapter.target, [s.uni.target]), () => z.revokeAdapter(s.uniAdapter.target),
@@ -252,7 +252,7 @@ describe("Unauthorized Execution", () => {
     await s.zyp.beginDefaultAdminTransfer(s.attacker.address);
     expect(await s.zyp.defaultAdmin()).to.equal(s.admin.address);
     await helpers.time.increase(1);
-    await s.zyp.connect(s.attacker).acceptDefaultAdminTransfer();
+    await on(s.zyp, s.attacker).acceptDefaultAdminTransfer();
     expect(await s.zyp.defaultAdmin()).to.equal(s.attacker.address);
   });
 });
@@ -336,13 +336,13 @@ describe("Emergency Pause", () => {
   });
   it("gardianul opreste, dar numai administratorul reporneste", async () => {
     const r = await s.request(s.cheapFirst, s.e18(1));
-    await s.zyp.connect(s.guardian).pause();
+    await on(s.zyp, s.guardian).pause();
     await expect(run(r)).to.be.revertedWithCustomError(s.zyp, "EnforcedPause");
-    await expect(s.zyp.connect(s.guardian).unpause()).to.be.revertedWithCustomError(s.zyp, "AccessControlUnauthorizedAccount");
+    await expect(on(s.zyp, s.guardian).unpause()).to.be.revertedWithCustomError(s.zyp, "AccessControlUnauthorizedAccount");
     await s.zyp.unpause(); await run(r);
   });
   it("altcineva nu poate opri", async () => {
-    await expect(s.zyp.connect(s.attacker).pause()).to.be.revertedWithCustomError(s.zyp, "NotGuardian");
+    await expect(on(s.zyp, s.attacker).pause()).to.be.revertedWithCustomError(s.zyp, "NotGuardian");
   });
 });
 

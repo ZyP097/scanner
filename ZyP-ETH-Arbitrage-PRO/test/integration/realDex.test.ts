@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import hre from "hardhat";
-import { connect, encodeFee, encodeVersion, DAY } from "../helpers/system.js";
+import { connect, encodeFee, encodeVersion, DAY, on } from "../helpers/system.js";
 import { deployRealDexes } from "../helpers/realDex.js";
 
 const { ethers, helpers } = await connect();
@@ -62,7 +62,7 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     expect(sim.ok, sim.reason).to.equal(true);
     expect(sim.profit).to.equal(expected);
 
-    const tx = await f.zyp.connect(f.executor).execute(request([f.camAdapter.target, f.uniAdapter.target])), receipt = await tx.wait();
+    const tx = await on(f.zyp, f.executor).execute(request([f.camAdapter.target, f.uniAdapter.target])), receipt = await tx.wait();
     expect(await f.weth.balanceOf(f.treasury.address)).to.equal(expected); // la fel pana la ultimul wei
     const ratio = Number(sim.gasUsed) / Number(receipt!.gasUsed - 21_000n);
     expect(ratio).to.be.within(0.75, 1.3); // gasul simulat este apropiat de cel real
@@ -103,7 +103,7 @@ describe("Integrare cu fondurile originale Uniswap V3 si Algebra (Camelot V3)", 
     const hops = [{ dex: 0, tokenIn: f.usdc.target, tokenOut: f.weth.target, data: encodeFee(ethers, 500) }, { dex: 1, tokenIn: f.weth.target, tokenOut: f.usdc.target, data: encodeVersion(ethers, 3) }];
     const [quotes] = await lensCall("quote", [f.net, [hops], [f.usdc.target], [amount]], f.executor.address), q = quotes[0];
     const now = (await ethers.provider.getBlock("latest"))!.timestamp;
-    await f.zyp.connect(f.executor).execute({ opportunityId: ethers.id("usdc"), asset: f.usdc.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [f.uniAdapter.target, f.camAdapter.target][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })) });
+    await on(f.zyp, f.executor).execute({ opportunityId: ethers.id("usdc"), asset: f.usdc.target, amount, minProfit: 1n, deadline: now + 60, steps: hops.map((h, i) => ({ adapter: [f.uniAdapter.target, f.camAdapter.target][i], tokenIn: h.tokenIn, tokenOut: h.tokenOut, quotedOut: q.outs[i], minOut: q.outs[i], data: h.data })) });
     expect(await f.usdc.balanceOf(f.treasury.address)).to.equal(q.outs[1] - amount - q.premium);
   });
 });

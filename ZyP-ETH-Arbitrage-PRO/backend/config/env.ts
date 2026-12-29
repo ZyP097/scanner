@@ -1,0 +1,41 @@
+import { z } from "zod";
+
+const list = z.string().transform((v) => v.split(",").map((x) => x.trim()).filter(Boolean));
+const flag = z.enum(["true", "false"]).transform((v) => v === "true");
+const optional = z.string().trim().transform((v) => v || undefined).optional();
+
+const schema = z.object({
+  NETWORK: z.string().default("arbitrum"),
+  EXECUTION_MODE: z.enum(["SIMULATION", "TEST", "LIVE"]).default("SIMULATION"),
+  RPC_URLS: list.default(["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org", "https://arbitrum-one.public.blastapi.io", "https://arbitrum-one-public.nodies.app"]),
+  WS_RPC_URL: optional,
+  TEST_RPC_URL: z.string().default("http://127.0.0.1:8545"),
+  DATABASE_URL: z.string().default("postgres://zyp:zyp@127.0.0.1:5432/zyp"),
+  REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
+  API_HOST: z.string().default("127.0.0.1"),
+  API_PORT: z.coerce.number().int().default(4000),
+  CORS_ORIGINS: list.default(["http://localhost:3000"]),
+  ADMIN_TOKEN: optional, // fara el, dashboardul este doar pentru citire
+  CONTRACT_ADDRESS: optional,
+  EXECUTOR_PRIVATE_KEY: optional, // numai pe server, numai pentru TEST sau LIVE
+  LIVE_TRADING_ALLOWED: flag.default(false), // al doilea lacat, pus de cine administreaza serverul
+  AUDIT_REPORT_URL: optional,
+  AUDIT_CODEHASH: optional, // codul exact care a fost auditat
+  USE_SEQUENCER_ENDPOINT: flag.default(true),
+  TELEGRAM_BOT_TOKEN: optional,
+  TELEGRAM_CHAT_ID: optional,
+  SCAN_INTERVAL_MS: z.coerce.number().int().min(100).default(400),
+  INFRASTRUCTURE_USD_PER_MONTH: z.coerce.number().min(0).default(0),
+  RUN_FOR_SECONDS: z.coerce.number().int().min(0).default(0), // 0 = permanent
+});
+export type Env = z.infer<typeof schema>;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const clean = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const r = schema.safeParse(clean);
+  if (!r.success) throw new Error("Configurare gresita:\n" + r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n"));
+  const e = r.data;
+  if (e.ADMIN_TOKEN && e.ADMIN_TOKEN.length < 32) throw new Error("ADMIN_TOKEN trebuie sa aiba cel putin 32 de caractere");
+  if (e.EXECUTION_MODE === "LIVE") throw new Error("Modul LIVE nu se porneste din configurare. Porneste in SIMULATION si activeaza-l din dashboard, dupa verificari.");
+  return e;
+}
