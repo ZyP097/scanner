@@ -8,7 +8,7 @@ export const PUBLIC = (process.env.RPC_URLS || "https://arb1.arbitrum.io/rpc,htt
 export const WS_URL = process.env.WS_RPC_URL ?? "wss://arbitrum-one-rpc.publicnode.com";
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const FINAL = /revert|out of gas|insufficient funds|invalid opcode|intrinsic gas/i;
-const BEHIND = /header not found|block not found|unknown block|not found|out of range|missing trie|state .*(unavailable|discarded|not available)|no state|cannot query|after last accepted|greater than|ahead|pruned|historical/i;
+const BEHIND = /header not found|block not found|unknown block|not found|out of range|missing trie|state .*(unavailable|discarded|not available)|no state|cannot query|after last accepted|greater than|ahead|pruned|historical|unsupported block|requested block/i;
 
 interface Server { url: string; host: string; off: number; fails: number; ok: number; bad: number; behind: number; ms: number; noOverride: boolean; last: string }
 
@@ -32,7 +32,7 @@ export class Rotation {
           if (FINAL.test(why)) { const e: any = new Error(j.error.message ?? why); e.final = true; e.data = j.error.data; throw e; }
           throw new Error(j.error.message ?? `HTTP ${r.status}`);
         }
-        if (j.result === undefined || (method === "eth_call" && j.result === "0x")) { if (override) s.noOverride = s.ok === 0 || s.noOverride; throw new Error(`raspuns gol${override ? " la cod imprumutat" : ""}`); }
+        if (j.result === undefined || (method === "eth_call" && j.result === "0x")) { if (override) s.noOverride = true; throw new Error(`raspuns gol${override ? " la cod imprumutat" : ""}`); }
         s.fails = 0; s.ok++; s.ms = s.ms ? s.ms * 0.9 + (performance.now() - t) * 0.1 : performance.now() - t; return j.result;
       } catch (e: any) {
         if (e.final) throw e;

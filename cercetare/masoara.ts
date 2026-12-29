@@ -15,10 +15,10 @@ import type { PoolState, Route, RouteEstimate } from "../ZyP-ETH-Arbitrage-PRO/b
 import { errorText, fromNumber, median, toNumber } from "../ZyP-ETH-Arbitrage-PRO/backend/shared/util.js";
 import { artifact, CALLER, camelotOf, hex, LENDERS, LENS, Rotation, sleep, WS_URL } from "./comun.js";
 
-const MINUTES = Number(process.env.MINUTES ?? 25), LABEL = process.env.LABEL ?? "", GAPS_SHOWN = Number(process.env.GAPS_SHOWN ?? 60), AAVE_FEE = 0.0005;
+const MINUTES = Number(process.env.MINUTES ?? 25), LABEL = process.env.LABEL ?? "", GAPS_SHOWN = Number(process.env.GAPS_SHOWN ?? 60), AAVE_FEE = 0.0005, MIN_WORTH = Number(process.env.MIN_WORTH ?? 0.001); // sub o miime de dolar nu urmarim
 const net = loadNetwork(), S = defaultSettings(), rpc = new Rotation(), multicall = new Multicall(rpc as any, net.multicall3), oracle = new Oracle(net, multicall), lens = new Lens(rpc as any, net), gas = new GasEngine(rpc as any);
 const free = new Interface(artifact("FreeLens").abi), freeCode = artifact("FreeLens").deployedBytecode, proto = new Interface(artifact("ZyPArbitrageFree").abi);
-const NAMES = ["Aave", "Morpho", "Balancer V3", "Uniswap V4"], ORDER = (process.env.LENDER_ORDER ?? "1,2,3").split(",").map(Number); // imprumutatorii incercati la comision 0, in ordine
+const NAMES = ["Aave", "Morpho", "Balancer V3", "Uniswap V4"], ORDER = (process.env.LENDER_ORDER ?? "3,1").split(",").map(Number); // imprumutatorii incercati la comision 0, in ordine
 const adapters = { uniswap: zeroPadValue("0x01", 20), camelot: zeroPadValue("0x02", 20) }, usdOf = (a: string) => oracle.usd(a) ?? 0;
 
 await oracle.refresh();
@@ -43,7 +43,7 @@ interface Result { gross0: number; gross5: number; amount0: number; amount5: num
 /** O observatie: de la blocul acesta incolo, pana la urmatoarea, situatia este aceasta. est = null: formula nu mai vede nimic. */
 interface Obs { block: number; est: RouteEstimate | null; spot0: number; spot5: number; result: Result | null; failed: boolean }
 const lines = new Map<string, Obs[]>(), units = new Map<string, { free: number; aave: number }>(), states = new Map<string, PoolState>(), slices = new Map<string, string>(), reused = new Map<string, Result | null>();
-let changes = 0, processed = 0, lastBlock = 0, quotes = 0, queued = 0, done = 0, est0: RouteEstimate[] = [], est5: RouteEstimate[] = [], gasUsdTypical = 0.03, spotPositive0 = 0, spotPositive5 = 0;
+let changes = 0, processed = 0, lastBlock = 0, quotes = 0, queued = 0, done = 0, est0: RouteEstimate[] = [], est5: RouteEstimate[] = [], gasUsdTypical = 0.03, spotPositive0 = 0, spotPositive5 = 0; const best0: number[] = [], best5: number[] = [];
 const cap = (symbol: string, usd: number) => Math.min(S.maxLoanUsd / usd, Number(net.loanAssets[symbol].maxLoan)), depth = (id: string) => { const p = pools.find((x) => x.id === id)!, s = states.get(id); return s ? Math.max(s.x * usdOf(p.token0.address), s.y * usdOf(p.token1.address)) : 0; };
 const signature = (r: Route) => r.legs.map((l) => l.pool.dex + (l.pool.feeTier ?? "")).join("+");
 
@@ -87,8 +87,9 @@ function digest(b: number, results: (string | null)[] | null) {
   est0 = findRoutes(pools, states, assets, 0, 400, usd, S.minPoolLiquidityUsd); est5 = findRoutes(pools, states, assets, AAVE_FEE, 400, usd, S.minPoolLiquidityUsd);
   const worth = (e: RouteEstimate) => e.netAfterLoanFee * usdOf(e.route.asset.address), five = new Map(est5.map((e) => [e.route.id, e])), groups = new Map<string, RouteEstimate[]>();
   if (est0.some((e) => worth(e) > 0)) spotPositive0++; if (est5.some((e) => worth(e) > 0)) spotPositive5++;
+  best0.push(Math.max(0, ...est0.map(worth))); best5.push(Math.max(0, ...est5.map(worth)));
   for (const e of est0) { // aceeasi diferenta apare pe multe trasee: o recunoastem dupa fondul cel mai subtire, cel al carui pret il inchide arbitrajul
-    if (worth(e) <= 0.5 * gasUsdTypical) continue;
+    if (worth(e) <= MIN_WORTH) continue;
     const thin = e.route.legs.map((l) => l.pool.id).sort((x, y) => depth(x) - depth(y))[0], g = groups.get(thin) ?? []; groups.set(thin, g);
     const key = (r: RouteEstimate) => r.route.legs.map((l) => l.pool.id).sort().join();
     if (!g.length || (g.length < 2 && worth(e) > 0.8 * worth(g[0]) && key(e) !== key(g[0]))) g.push(e);
@@ -159,6 +160,7 @@ const obs = [...lines.values()].flat(), minutes = (arrival.get(lastBlock)! - arr
 console.log(`\n=== REZULTATE ${LABEL}: blocurile ${first}-${lastBlock}, ${minutes.toFixed(1)} minute ===`);
 console.log(`blocuri ${lastBlock - first + 1}, citite ${processed - missing}, lipsa ${missing} (sarite ${skipped}), schimbari de stare ${changes}; anunturi prin WebSocket ${heads.blocks}, prin interogare ${viaPoll}; gas ${(Number(gas.lastPriceWei) / 1e9).toFixed(5)} gwei, gas obisnuit ${$(gasUsdTypical)}`);
 console.log(`stari cu cel putin un traseu pozitiv dupa taxele DEX, dupa formula: comision 0: ${spotPositive0} din ${changes}; comision 0,05%: ${spotPositive5} din ${changes}`);
+console.log(`cel mai bun traseu al fiecarei stari, dupa formula, inainte de gas: comision 0: mediana ${$(median(best0))}, p90 ${$(q(best0, 0.9))}, p99 ${$(q(best0, 0.99))}, maxim ${$(Math.max(...best0))}; comision 0,05%: mediana ${$(median(best5))}, p99 ${$(q(best5, 0.99))}, maxim ${$(Math.max(...best5))}; stari in care acopera gasul obisnuit: ${best0.filter((x) => x > gasUsdTypical).length} / ${best5.filter((x) => x > gasUsdTypical).length} din ${changes}`);
 console.log(`observatii ${obs.filter((o) => o.est).length}, verificate exact ${obs.filter((o) => o.result).length}, fara cotatie ${obs.filter((o) => o.est && !o.result && !o.failed).length}, esuate ${obs.filter((o) => o.failed).length}; cotatii reale ${quotes}`);
 describe("A0. pozitive dupa taxele DEX, inainte de gas, comision 0", A); describe("A5. pozitive dupa taxele DEX si 0,05%, inainte de gas", A5);
 describe("B0. NET POZITIVE dupa gas, comision 0", P0); describe("B5. NET POZITIVE dupa gas, comision 0,05%", P5);
