@@ -118,7 +118,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
         const first=own?0:turn++%Math.min(l.length,G.spread);
         for(const s of [l[first],...l.filter((_,i)=>i!==first)])try{const t=performance.now(),r=await send(method,params,s.u);s.bad=0;if(info){info.s=s;info.t=performance.now();info.ms=info.t-t}return r}catch(e){
           if(/out of gas|revert/i.test(e.message))throw e;
-          if(/not found|unknown block|header|beyond|future/i.test(e.message)){err=e;continue} // nu are inca blocul cerut
+          if(/not found|unknown block|header|beyond|future|missing trie|archive|historical|pruned|state is not|state at block/i.test(e.message)){err=e;continue} // nu are inca blocul cerut
           s.bad=(s.bad||0)+1;s.off=Date.now()+Math.min(60000,400*2**s.bad);err=e;
         }
         await wait(300);
@@ -476,7 +476,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       ps.push(p);
     }
     await read(ps,"latest");
-    const min=(G.wide?500:3000)/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
+    const min=(G.wide?200:3000)/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
     for(const p of nat){p.y.pools.push(p)}
     const crs=await proof(ps.filter(p=>{
       if(p.x===ETH)return false;
@@ -753,5 +753,8 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     return{items,usd:G.usd()};
   };
   G.multi=multi;G.rpc=rpc;
+  // serverele care pot rula o simulare pe starea unui bloc vechi
+  G.archive=async n=>{const l=[],data=simCall(simData([{c:{legs:[]},xs:[10n**15n]}]));await Promise.all(G.servers.filter(s=>s.ms!==null).map(async s=>{try{const h=await send("eth_call",[data,"0x"+n.toString(16),simState()],s.u,8000);if(h.length>=130&&Math.abs(Number(word(h.slice(130),6))-n)<=1)l.push(s)}catch{}}));return l};
+  G.use=l=>{G.ranked=l;G.url=l[0]?.u;G.spread=Math.max(1,Math.min(4,l.length));for(const s of l)s.off=s.bad=0};
   return G;
 }

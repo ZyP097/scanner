@@ -1,13 +1,8 @@
 #!/bin/bash
-# Rundele 2-3: scannerul extins (toate fondurile active, plus DEX-urile pe care cel vechi nu le vede) si recensamantul arbitrajelor deja facute.
-# Runda 1 (scannerul vechi neschimbat pe setul lui larg si sonda) este in istoricul ramurii.
+# Runda 3: intai recensamantul arbitrajelor din ultimele 48 de ore (da si lista completa a fondurilor active), apoi scannerul extins pe toate aceste fonduri,
+# apoi reluarea exacta a arbitrajelor facute, pe starea de acum 1...400 de blocuri. Rundele 1 si 2 sunt in istoricul ramurii.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-ORE=${ORE:-12} PAS=100 timeout 1200 node cercetare/arbitraje.mjs > /tmp/arb.txt 2>&1 &
-C=$!
-MIN=${MIN:-28} LISTA=1 COADA=45000 timeout 2160 node cercetare/nou.mjs > /tmp/nou.txt 2>&1 &
-N=$!
-wait $C; echo "=== RECENSAMANT cod $?"; cat /tmp/arb.txt
-wait $N; echo "=== SCANNER cod $?"; cat /tmp/nou.txt
-# aceeasi fereastra de timp ca scannerul: ce s-a luat cu adevarat, ca sa vedem cat a vazut el
-ORE=0.62 PAS=50 TOATE=0.62 timeout 240 node cercetare/arbitraje.mjs > /tmp/arb2.txt 2>&1; echo "=== FEREASTRA cod $?"; grep -E '^(#|R |ARB|PRIOR|  verif|CU IMPR|D |TRIMIT)' /tmp/arb2.txt
+ORE=${ORE:-48} PAS=100 CHITANTE=2500 IESIRE=/tmp/arbs48.json timeout 300 node cercetare/arbitraje.mjs > /tmp/arb.txt 2>&1; echo "=== RECENSAMANT cod $?"
+grep -vE '^S ' /tmp/arb.txt
+FONDURI=/tmp/arbs48.json MIN=${MIN:-22} PAUZA=450 COADA=45000 RELUARE=0.42 LIMITA=1920 timeout 2010 node cercetare/nou.mjs > /tmp/nou.txt 2>&1; echo "=== SCANNER cod $?"; cat /tmp/nou.txt

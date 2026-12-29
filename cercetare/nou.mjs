@@ -30,18 +30,21 @@ async function crawl(max){
 
 const G=createEngine("arb"),C=G.chain;C.v4=NETS.arb.v4;G.wide=true;
 const [rpcs,dx]=await Promise.all([servers(),crawl(Number(process.env.TOKENURI||170))]);
-const px=dx.toks.get(WETH)?.px||0,usdOf=t=>t===WETH?px:dx.toks.get(t)?.px||0,info=new Map(dx.list.map(o=>[o.a,o]));
+const px=dx.toks.get(WETH)?.px||0,usdOf=t=>t===WETH?px:dx.toks.get(t)?.px||PX.get(t)||0,info=new Map(dx.list.map(o=>[o.a,o]));
 log("servere",rpcs.length,"DexScreener:",dx.list.length,"fonduri,",dx.toks.size,"tokenuri,",dx.asked,"cerute, erori",dx.err,"ETH $",px);
 await G.connect("",rpcs);log("servere bune",G.ranked.length,"din",G.servers.length);
 await G.ready();
-const act=await G.active({hours:HOURS,windows:Number(process.env.FERESTRE||220)});
+// lista fondurilor: din recensamant (toate schimburile din ultimele ore), daca exista; altfel prin sondaj
+const J0=process.env.FONDURI&&fs.existsSync(process.env.FONDURI)?JSON.parse(fs.readFileSync(process.env.FONDURI,"utf8")):null,PX=new Map(J0?.px||[]);
+let act;if(J0){const ext={},count={},list=[],std=new Set(["v2","v3","cake","sol","v4"]);for(const [key,k,t0,t1,c] of J0.pools){count[k]=(count[k]||0)+c;if(std.has(k)){list.push({a:key,c,n:k==="v4"?"uniswap v4":"fond"});continue}const kk=k==="curveU"?"curve":k,a=key.split("-")[0],m=ext[kk]??=new Map(),o=m.get(a)||{n:0,toks:new Set()};o.n+=c;if(t0)o.toks.add(t0);if(t1)o.toks.add(t1);m.set(a,o)}act={list:list.sort((x,y)=>y.c-x.c),ext,count,total:list.length,bad:0,windows:0,seconds:J0.hours*3600}}
+else act=await G.active({hours:HOURS,windows:Number(process.env.FERESTRE||220)});
 log("evenimente de schimb in",act.seconds.toFixed(0),"s esantionate din ultimele",HOURS,"ore (ferestre esuate",act.bad+"/"+act.windows+"):",JSON.stringify(act.count),"fonduri obisnuite",act.total,"fonduri noi",JSON.stringify(Object.fromEntries(Object.entries(act.ext).map(([k,m])=>[k,m.size]))));
 G.lbHint=dx.list.filter(o=>/traderjoe/.test(o.n)&&o.a.length===40).map(o=>o.a);
-const found=await G.findExt(act.ext,usdOf,[...dx.toks.keys()],log);
+const found=await G.findExt(act.ext,usdOf,[...new Set([...dx.toks.keys(),...PX.keys()])],log);
 const have=new Set(dx.list.map(o=>o.a)),got=await G.adopt([...dx.list.map(o=>({a:o.a,n:o.n})),...act.list.filter(o=>!have.has(o.a))],px,new Set(found.defs.flatMap(d=>[d.A,d.B])));
 log("fonduri obisnuite: recunoscute",got.raw,"cu ETH",got.native,"intre tokenuri",got.cross);
 const ext=await G.adoptExt(found,usdOf);for(const [k,v] of Object.entries(ext))log("tip nou",k,JSON.stringify(v));
-G.prune();
+const ALL=[...G.pools()];G.prune();
 {const l=G.pools().filter(p=>!p.ext&&p.t!=="v4"),r=await G.multi(l.map(p=>[p.a,"c45a0155"]));l.forEach((p,i)=>{const f=r[i]&&r[i].slice(24,64),fee=(p.name.match(/ [\d,]+%$/)||[""])[0];p.dex=FAC[f]||(f?"alt "+f.slice(0,8):p.name.replace(/ [\d,]+%$/,""));p.name=p.dex+(p.stable?" stabil":"")+fee})}
 for(const p of G.pools())p.dex??=p.t==="v4"?"Uniswap V4":p.name.replace(/ [\d,]+%$/,"");
 const l1cost=async()=>{const h=v=>BigInt(v).toString(16).padStart(64,"0"),n=320,d=Array.from({length:n},()=>Math.floor(Math.random()*256).toString(16).padStart(2,"0")).join("");const r=(await G.rpc("eth_call",[{to:"0x00000000000000000000000000000000000000C8",data:"0x77d488a2"+h(1)+h(0)+h(96)+h(n)+d},"latest"])).slice(2),w=i=>BigInt("0x"+r.slice(64*i,64*i+64));G.l1=w(0)*w(1);return Number(w(0))};
@@ -90,7 +93,7 @@ while(Date.now()<end){
     if(Date.now()>nextGross){ // o data la 30 s: ce ar fi pe plus daca gasul ar fi gratis
       nextGross=Date.now()+30000;const g=await G.gross(48);
       for(const c of g.list){const u=(eth(c.sim.net)+eth(c.sim.gas*G.price))*usd(),o=grossSeen.get(c.key)||{n:0,first:Date.now(),max:0,p:pathText(c),legs:null};o.n++;o.last=Date.now();o.net=eth(c.sim.net)*usd();if(u>o.max){o.max=u;o.x=eth(c.sim.x)*usd();o.legs=legInfo(c)}grossSeen.set(c.key,o)}
-      s.gross=(s.gross||0)+1;s.grossAll=(s.grossAll||0)+g.list.length;
+      {const u=new Set();let t=0;for(const c of g.list.map(c=>({c,u:(eth(c.sim.net)+eth(c.sim.gas*G.price))*usd()})).sort((a,b)=>b.u-a.u)){const k=c.c.legs.map(l=>G.pk(l.p));if(k.some(x=>u.has(x)))continue;k.forEach(x=>u.add(x));t+=c.u}s.grossSum=(s.grossSum||0)+t}s.gross=(s.gross||0)+1;s.grossAll=(s.grossAll||0)+g.list.length;
     }
   }catch(e){s.err++;if(s.err%20===1)log("eroare",e.message.slice(0,160));if(s.err%60===0)await G.connect("",rpcs).then(()=>G.bench()).catch(()=>{});await wait(400)}
   await wait(Math.max(10,EVERY-(Date.now()-t)));
@@ -100,8 +103,44 @@ for(const [f,tr] of pend){fill(f,tr);f.deschisLaFinal=1;console.log("$",JSON.str
 ms.sort((a,b)=>a-b);
 log("SFARSIT",JSON.stringify({minute:r4((Math.min(Date.now(),end)-start)/60000),priviri:s.looks,schimbari:s.changes,faraNimicNou:s.stale,erori:s.err,trasee:routes,pauzaMediana:ms[ms.length>>1],pauza90:ms[Math.floor(ms.length*.9)],ocazii:s.plus,suma$:r4(s.sum),gasGwei:Number(G.price)/1e9,eth$:usd()}),"cel mai bun",best?r4(eth(best.net)*usd())+" "+best.t:"-");
 log("servere la final",G.ranked.map(s=>host(s.u)+" "+s.score).join(", "));
-log("inainte de gas: verificari",s.gross||0,"trasee pe plus in medie",r4((s.grossAll||0)/(s.gross||1),3),"trasee diferite",grossSeen.size);
+log("inainte de gas: verificari",s.gross||0,"trasee pe plus in medie",r4((s.grossAll||0)/(s.gross||1),3),"trasee diferite",grossSeen.size,"| suma celor care nu se suprapun, in medie la un moment dat: brut $",r4((s.grossSum||0)/(s.gross||1),3),"| cea mai mare vreodata: brut $",r4(Math.max(0,...[...grossSeen.values()].map(o=>o.max)),3));
 for(const o of [...grossSeen.values()].sort((a,b)=>b.n*b.max-a.n*a.max).slice(0,40))console.log("G",JSON.stringify({p:o.p,ori:o.n,brutMax$:r4(o.max,3),net$:r4(o.net,3),x$:r4(o.x,3),s:Math.round((o.last-o.first)/1000),legs:o.legs}));
+// ---------- reluarea: arbitraje facute, simulate din nou pe starea de acum 1, 2, 4, 12... blocuri: de cand era deschisa diferenta si cat valora ----------
+const REG=new Map(),bk=p=>p.t==="bal3"?p.sa:p.id||p.a;for(const p of ALL)REG.set(bk(p)+"|"+[p.x.t,p.y.t].sort().join(),p);
+const KS=[1,2,3,4,6,8,12,16,24,40,80,160,400],S=(l,f)=>l.reduce((s,x)=>s+f(x),0);
+function route(a){ // schimburile, puse cap la cap intr-un cerc care porneste de la ETH sau de la un token care se poate cumpara cu ETH
+  const l=a.s.map(([k,t0,t1,d0,d1])=>{const z=BigInt(d0)>0n,p=REG.get(k.split("-")[0]+"|"+[t0,t1].sort().join());return{p,i:z?t0:t1,o:z?t1:t0,v:BigInt(z?d0:d1)}});if(l.some(x=>!x.p))return{why:"fond necunoscut scannerului"};
+  if(l.length>7)return{why:"traseu cu multe schimburi"};
+  for(const s of [...l].sort((x,y)=>(y.i===WETH)-(x.i===WETH))){const t=s.i===WETH?G.ETH:(s.p.x.t===s.i?s.p.x:s.p.y);if(t!==G.ETH&&!G.mid(t))continue;const used=[s];let cur=s.o;while(used.length<l.length){const n=l.find(x=>!used.includes(x)&&x.i===cur);if(!n)break;used.push(n);cur=n.o}
+    if(used.length!==l.length||cur!==s.i)continue;
+    const en=t===G.ETH?null:t.pools.filter(p=>!p.ext&&p.X>0&&!l.some(x=>x.p===p)).sort((a,b)=>b.X-a.X)[0];if(t!==G.ETH&&!en)continue;
+    return{c:{legs:used.map(x=>({p:x.p,back:x.p.x.t!==x.i})),pre:en?[{p:en,back:false}]:undefined},eth0:t===G.ETH?Number(s.v)/1e18:Number(s.v)/10**t.dec/G.mid(t)}}
+  return{why:"traseu ramificat"}}
+async function replay(todo,title,hrs,ms){
+  const res=[],why={},end=Date.now()+ms;let q=0,bad=0;
+  await Promise.all(Array.from({length:6},async()=>{while(q<todo.length&&Date.now()<end&&!(bad>25&&!res.length)){const a=todo[q++],t=route(a);if(!t.c){why[t.why]=(why[t.why]||0)+1;continue}
+    const o={n:a.n,usd:a.usd,tip:a.tip||0,gas:a.gas,at:{},open:0,dx:a.dx,h:a.h,age:a.age,to:a.to,p:pathText(t.c),size:a.size};let fail=null;
+    for(const k of KS){const w={c:t.c,xs:[.1,.3,.6,1,1.4].map(m=>BigInt(Math.max(1,Math.round(t.eth0*m*1e9)))*10n**9n)};try{w.c={legs:t.c.legs,pre:t.c.pre};await G.simulate([w],"0x"+(a.n-k).toString(16))}catch(e){fail=e.message.slice(0,60);break}
+      const z=w.c.sim,g=z?(eth(z.net)+eth(z.gas*G.price+G.l1))*usd():0,nt=z?eth(z.net)*usd():0;o.at[k]=r4(g,3);if(!(nt>.001&&g>a.usd*.1))break;o.open=k}
+    if(fail&&!Object.keys(o.at).length){bad++;why["fara stare veche"]=(why["fara stare veche"]||0)+1;continue}res.push(o)}}));
+  if(q<todo.length)why["fara timp"]=todo.length-q;
+  log("RELUARE",title+":",todo.length,"arbitraje, brut $",r4(S(todo,a=>a.usd)),"| simulate din nou",res.length,"brut $",r4(S(res,a=>a.usd)),"| restul:",JSON.stringify(why));const ph=v=>hrs?" = pe ora $"+r4(v/hrs):"";
+  for(const [n,k] of [["inexistente cu 1 bloc inainte (sub 0,25 s)",0],["deschise de cel putin 1 bloc",1],["de cel putin 2 blocuri",2],["de cel putin 4 blocuri (1 s)",4],["de cel putin 12 blocuri (3 s)",12],["de cel putin 40 blocuri (10 s)",40]]){const l=k?res.filter(o=>o.open>=k):res.filter(o=>!o.open);log("  ",n.padEnd(44),"numar",l.length,"| brut luat pana la urma $"+r4(S(l,o=>o.usd))+ph(S(l,o=>o.usd)),"| prioritate platita $"+r4(S(l,o=>o.tip)),k?"| valoarea cu "+k+" blocuri inainte $"+r4(S(l,o=>o.at[k]||0))+ph(S(l,o=>o.at[k]||0)):"")}
+  for(const o of res.filter(o=>o.open>=4).sort((a,b)=>(b.at[4]||0)-(a.at[4]||0)).slice(0,45))console.log("P",JSON.stringify({n:o.n,p:o.p,luat$:r4(o.usd),suma$:r4(o.size,3),gaz$:r4(o.gas??0,3),prio$:r4(o.tip,3),deschisBlocuri:o.open,peBlocuri:o.at,faraSchimb:o.age,bot:(o.to||"").slice(0,10),tx:o.h}));
+}
+if(process.env.RELUARE)try{
+  const {spawnSync}=await import("node:child_process"),r=spawnSync("node",["cercetare/arbitraje.mjs"],{env:{...process.env,ORE:process.env.RELUARE,PAS:"50",TOATE:process.env.RELUARE,IESIRE:"/tmp/arbs.json",CHITANTE:"3000"},encoding:"utf8",maxBuffer:1<<28,timeout:200000});
+  console.log("=== FEREASTRA cod",r.status);console.log(r.stdout.split("\n").filter(l=>/^(#|R |ARB|PRIOR|  verif|CU IMPR|FINANT|D |TRIMIT)/.test(l)).join("\n"));
+  const J=JSON.parse(fs.readFileSync("/tmp/arbs.json","utf8")),recent=J.list.sort((a,b)=>b.n-a.n),lim=Number(process.env.LIMITA||1800)*1000,left=()=>Math.max(5000,T0+lim-Date.now());
+  const s1=await G.archive(recent.at(-1)?.n-200||J.head-9000);log("servere cu starea ferestrei:",s1.map(s=>host(s.u)).join(", ")||"niciunul");if(s1.length)G.use(s1);await replay(recent,"FEREASTRA",J.hours,left()*.6);
+  if(J0){const old=J0.list.sort((a,b)=>b.usd-a.usd),pick=[...new Set([...old.slice(0,140),...old.filter(a=>!a.prop&&a.age>=4&&a.usd>=.015).slice(0,60)])],s2=await G.archive(Math.min(...pick.map(a=>a.n))-400);log("servere cu stare veche de",(J0.hours).toFixed(0),"ore:",s2.map(s=>host(s.u)).join(", ")||"niciunul");
+    if(s2.length){G.use(s2);await replay(pick.slice(0,140),"CELE MAI MARI 140 din "+J0.hours.toFixed(0)+" ore (total brut $"+r4(J0.total)+")",0,left()*.6);await replay(pick.slice(140),"FARA SCHIMB IN FONDURI DE PESTE 1 S",0,left())}}
+}catch(e){log("reluare",e.message.slice(0,200))}
+// ---------- de ce nu merg traseele care par foarte bune: fiecare fond luat separat, cu sume tot mai mari ----------
+try{await G.connect("",rpcs);const bad=new Map();for(const o of [...G.paper.values()].filter(o=>o.why==="esueaza").sort((a,b)=>b.n*b.est-a.n*a.est).slice(0,12))for(const l of o.legs){const k=G.pk(l.p)+l.back,b=bad.get(k)||{n:0,l};b.n+=o.n;bad.set(k,b)}
+  for(const b of [...bad.values()].sort((a,b)=>b.n-a.n).slice(0,5)){const {p,back}=b.l,src=back?p.y:p.x,dst=back?p.x:p.y,en=src===G.ETH?null:src.pools.filter(q=>!q.ext&&q!==p&&q.X>0).sort((a,b)=>b.X-a.X)[0];if(src!==G.ETH&&!en)continue;const out=[];
+    for(const d of [1,10,100,1000]){const w={c:{legs:[{p,back}],pre:en?[{p:en,back:false}]:undefined},xs:[BigInt(Math.round(d/usd()*1e9))*10n**9n]};try{await G.simulate([w],"latest")}catch(e){out.push("$"+d+" "+e.message.slice(0,30));continue}const z=w.c.sim;out.push("$"+d+" "+(z&&z.start?r4(Number(z.out)/10**dst.dec/(Number(z.start)/10**src.dec)/(back?1/p.rate:p.rate),4)+"x din pretul afisat":"nu merge"))}
+    const w=G.ETH.t,bal=await G.multi([p.x,p.y].map(t=>[t===G.ETH?w:t.t,"70a08231"+(p.sa||p.a).padStart(64,"0")]));log("fond suspect",p.name,G.pk(p),src.sym+">"+dst.sym,"in",b.n,"trasee esuate; sold real",[p.x,p.y].map((t,i)=>r4(bal[i]?Number(BigInt("0x"+bal[i]))/10**t.dec:0)+" "+t.sym).join(" / "),"|",out.join(" ; "))}}catch(e){log("diagnostic",e.message.slice(0,120))}
 const paper=[...G.paper.values()];for(const [w,t] of [["esueaza","par bune, dar schimbul nu se poate executa"],["pierde","par bune pe hartie, dar executate pierd"]]){const l=paper.filter(o=>o.why===w).sort((a,b)=>b.n*b.est-a.n*a.est);log(t+":",l.length,"trasee");
   for(const o of l.slice(0,14))console.log("H",w,JSON.stringify({p:o.p,ori:o.n,est$:r4(o.est*usd(),3),sim$:o.net===null?null:r4(o.net*usd(),3),legs:legInfo(o)}))}
 process.exit(0);
