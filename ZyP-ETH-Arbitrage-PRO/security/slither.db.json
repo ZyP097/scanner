@@ -1,142 +1,186 @@
 [
-  {
-    "id": "c6e7e3ec671e1a692ce67246ace682fa28e09ada788d37f21ab884d4d2d0441f",
-    "check": "arbitrary-send-eth",
-    "impact": "High",
-    "unde": "EmergencyController.emergencyWithdrawNative(address,uint256) (contracts/EmergencyController.sol#45-54) sends eth to arbitrary user",
-    "motiv": "Intentionat: retragerea de urgenta. Numai administratorul, numai cand contractul este oprit. Contractul nu primeste ETH in mod normal."
-  },
-  {
-    "id": "572111ecdf39454cef9ad2fb39a5af53e428f36d123e280e9f9d6e7378b7cf25",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#116-132):",
-    "motiv": "execute() are nonReentrant si rolul de executor, iar executeOperation() accepta numai Pool-ul Aave si numai imprumutul nostru. Un transfer primit intre timp poate doar mari profitul trimis trezoreriei. Test: test/security/reentrancy.test.ts."
-  },
-  {
-    "id": "8f1e1dc44693af9d4f74667492d0c5c4459e6edb4924ac78423ef7fe9476d70e",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#77-108):",
-    "motiv": "execute() are nonReentrant si rolul de executor, iar executeOperation() accepta numai Pool-ul Aave si numai imprumutul nostru. Un transfer primit intre timp poate doar mari profitul trimis trezoreriei. Test: test/security/reentrancy.test.ts."
-  },
-  {
-    "id": "09efac60308c2433bec8e5802bb7b68f7fb48a93b3edff1cd147d8705e6bafdf",
-    "check": "unused-return",
-    "impact": "Medium",
-    "unde": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) ignores return value by (None,answer,None,updatedAt,None) = feed.latestRoundData() (contracts/libraries/OracleLib",
-    "motiv": "Sunt folosite pretul si ora lui; numarul rundei nu schimba decizia, vechimea este verificata prin updatedAt si heartbeat."
-  },
-  {
-    "id": "56738bace0488792e794d98ca6e5d121d52a1fe93cfa6bc231c064e67ab4a4ab",
-    "check": "unused-return",
-    "impact": "Medium",
-    "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#135-154) ignores return value by IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut",
-    "motiv": "Intentionat: suma spusa de adaptor nu este crezuta; conteaza numai diferenta de sold masurata de contract."
-  },
-  {
-    "id": "5b0d145ebbb3ba21990929106352ac73583d05995abf92ddacd8ad0b42cee1f6",
-    "check": "unused-return",
-    "impact": "Medium",
-    "unde": "TokenRegistry.approveToken(address,address,uint32) (contracts/TokenRegistry.sol#30-40) ignores return value by _tokens.add(token) (contracts/TokenRegistry.sol#37)",
-    "motiv": "Intentionat: aprobarea unui token existent ii actualizeaza oracolul."
-  },
-  {
-    "id": "d78b84955110b7b8f0551dfc33860dab9bc70e626ebe9f785a5273b941f2b19d",
-    "check": "unused-return",
-    "impact": "Medium",
-    "unde": "RouterRegistry.approveAdapter(address,address[]) (contracts/RouterRegistry.sol#23-33) ignores return value by _adapters.add(adapter) (contracts/RouterRegistry.sol#30)",
-    "motiv": "Intentionat: aprobarea unui adaptor existent ii reconfirma codehash-ul."
-  },
-  {
-    "id": "fe63644f59731f6ed8035f8c5cc2e01964786550a088c992abe8709bd69fc7b8",
-    "check": "unused-return",
-    "impact": "Medium",
-    "unde": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) ignores return value by (None,answer,startedAt,None,None) = sequencerFeed.latestRoundData() (contracts/lib",
-    "motiv": "Sunt folosite starea si ora pornirii; restul valorilor nu spun nimic despre sequencer."
-  },
-  {
-    "id": "19654534f897bd0d18f32aa324d9a87f5ee02cb503205d5dc1e2f3500a9b15ff",
-    "check": "calls-loop",
-    "impact": "Low",
-    "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#135-154) has external calls inside a loop: received = tokenOut.balanceOf(address(this)) - balanceBefore (contrac",
-    "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul."
-  },
-  {
-    "id": "656568b646c774f8646d7bdb79d6e5de1be3e91213911a2bf151aa3e05880509",
-    "check": "calls-loop",
-    "impact": "Low",
-    "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#135-154) has external calls inside a loop: balanceBefore = tokenOut.balanceOf(address(this)) (contracts/ZyPArbit",
-    "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul."
-  },
-  {
-    "id": "e247f1a639c962b8114a0f21ba7edaa80dc4a4aabde8c31b7705fa2dacb5af3d",
-    "check": "calls-loop",
-    "impact": "Low",
-    "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#135-154) has external calls inside a loop: IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenI",
-    "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul."
-  },
-  {
-    "id": "a36890041413bc6d34fc2936b2c82a3ae55b0c06815a4178fed1d7e43598c362",
-    "check": "reentrancy-benign",
-    "impact": "Low",
-    "unde": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#77-108):",
-    "motiv": "Statistici scrise dupa apel, in spatele nonReentrant."
-  },
-  {
-    "id": "0641598c3bbdbc8032807a4acef5801da33ff19d7185c1ed9d9308ffa10abc51",
-    "check": "reentrancy-events",
-    "impact": "Low",
-    "unde": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#116-132):",
-    "motiv": "Evenimente emise dupa schimburi, in spatele nonReentrant; nu schimba starea."
-  },
-  {
-    "id": "422529c96d8adc1ca3552c7c512458d8f03217d0681d179c02c57c256c7ca867",
-    "check": "timestamp",
-    "impact": "Low",
-    "unde": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) uses timestamp for comparisons",
-    "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic."
-  },
-  {
-    "id": "65a894d11b4966eb0172c36ad0f0127dffb7c90cd81de781a2f79265c0a77a7f",
-    "check": "timestamp",
-    "impact": "Low",
-    "unde": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) uses timestamp for comparisons",
-    "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic."
-  },
-  {
-    "id": "ebc74214f0d2a3723130376c1c2137b2cf9c6b0c3e292a7a991768aeb6a70b43",
-    "check": "timestamp",
-    "impact": "Low",
-    "unde": "ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#77-108) uses timestamp for comparisons",
-    "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic."
-  },
-  {
-    "id": "3ae85926e2803e20bec99ee5a20b501e9ddcc08867e4f09ff9e2b144ba52f0ed",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in UniswapAdapter.swap(IDexAdapter.SwapRequest) (contracts/UniswapAdapter.sol#20-40):",
-    "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia."
-  },
-  {
-    "id": "0506225a8e65c13569823674e8ac7daac29b6ee7008389c3ad68b9051bada901",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):",
-    "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia."
-  },
-  {
-    "id": "2f7e936721db9ff1ae7937926335d0213577e230b47fb44a83453b6a0ffcf0f3",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):",
-    "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia."
-  },
-  {
-    "id": "e71f6ea5d7be783cc188f2ac04f2f46ef121c617abfc38e0174660e780873831",
-    "check": "reentrancy-balance",
-    "impact": "High",
-    "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):",
-    "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia."
-  }
+ {
+  "id": "c6e7e3ec671e1a692ce67246ace682fa28e09ada788d37f21ab884d4d2d0441f",
+  "check": "arbitrary-send-eth",
+  "impact": "High",
+  "unde": "EmergencyController.emergencyWithdrawNative(address,uint256) (contracts/EmergencyController.sol#45-54) sends eth to arbitrary user Dangerous calls: - (ok,None) = to.call{value: amount}() (contracts/EmergencyController.sol#52)",
+  "motiv": "Intentionat: retragerea de urgenta. Numai administratorul, numai cand contractul este oprit. Contractul nu primeste ETH in mod normal.",
+  "description": "EmergencyController.emergencyWithdrawNative(address,uint256) (contracts/EmergencyController.sol#45-54) sends eth to arbitrary user\n\tDangerous calls:\n\t- (ok,None) = to.call{value: amount}() (contracts/EmergencyController.sol#52)\n"
+ },
+ {
+  "id": "2fedcf1200140c5c5da53d4bb9c9d139cb86228af7b8a07a823e4ae2cbfb0a3f",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111): External call allowing reentrancy: - premium = _borrow(r.asset,r.amount,abi.encode(r)) (contracts/ZyPArbitrage.sol#98) - POOL.flashLoanSimple(address(this),asset,amount,params,0) (contracts/AaveFlashLoan.sol#44) Balance read before the call: - balanceBefore = asset.balanceOf(address(this)) (con",
+  "motiv": "execute() are nonReentrant si rolul de executor, iar executeOperation() accepta numai Pool-ul Aave si numai imprumutul nostru. Un transfer primit intre timp poate doar mari profitul trimis trezoreriei. Test: test/security/reentrancy.test.ts.",
+  "description": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111):\n\tExternal call allowing reentrancy:\n\t- premium = _borrow(r.asset,r.amount,abi.encode(r)) (contracts/ZyPArbitrage.sol#98)\n\t\t- POOL.flashLoanSimple(address(this),asset,amount,params,0) (contracts/AaveFlashLoan.sol#44)\n\tBalance read before the call:\n\t- balanceBefore = asset.balanceOf(address(this)) (contracts/ZyPArbitrage.sol#97)\n\tPossible stale balance used after the call in a condition:\n\t- profit < r.minProfit (contracts/ZyPArbitrage.sol#100)\n\t\t- stale variable `profit`\n"
+ },
+ {
+  "id": "3b2b2db160cf64905f484bc844e8e08f70c33ce83795d59ae4b9d0bce585636e",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#119-135): External call allowing reentrancy: - received = _swap(s,current,r.deadline) (contracts/ZyPArbitrage.sol#125) - IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.",
+  "motiv": "execute() are nonReentrant si rolul de executor, iar executeOperation() accepta numai Pool-ul Aave si numai imprumutul nostru. Un transfer primit intre timp poate doar mari profitul trimis trezoreriei. Test: test/security/reentrancy.test.ts.",
+  "description": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#119-135):\n\tExternal call allowing reentrancy:\n\t- received = _swap(s,current,r.deadline) (contracts/ZyPArbitrage.sol#125)\n\t\t- IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155)\n\tBalance read before the call:\n\t- received = _swap(s,current,r.deadline) (contracts/ZyPArbitrage.sol#125)\n\tPossible stale balance used after the call in a condition:\n\t- current < required (contracts/ZyPArbitrage.sol#134)\n\t\t- stale variable `current`\n\t- received < s.minOut (contracts/ZyPArbitrage.sol#126)\n\t\t- stale variable `received`\n"
+ },
+ {
+  "id": "09efac60308c2433bec8e5802bb7b68f7fb48a93b3edff1cd147d8705e6bafdf",
+  "check": "unused-return",
+  "impact": "Medium",
+  "unde": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) ignores return value by (None,answer,None,updatedAt,None) = feed.latestRoundData() (contracts/libraries/OracleLib.sol#16)",
+  "motiv": "Sunt folosite pretul si ora lui; numarul rundei nu schimba decizia, vechimea este verificata prin updatedAt si heartbeat.",
+  "description": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) ignores return value by (None,answer,None,updatedAt,None) = feed.latestRoundData() (contracts/libraries/OracleLib.sol#16)\n"
+ },
+ {
+  "id": "5b0d145ebbb3ba21990929106352ac73583d05995abf92ddacd8ad0b42cee1f6",
+  "check": "unused-return",
+  "impact": "Medium",
+  "unde": "TokenRegistry.approveToken(address,address,uint32) (contracts/TokenRegistry.sol#30-40) ignores return value by _tokens.add(token) (contracts/TokenRegistry.sol#37)",
+  "motiv": "Intentionat: aprobarea unui token existent ii actualizeaza oracolul.",
+  "description": "TokenRegistry.approveToken(address,address,uint32) (contracts/TokenRegistry.sol#30-40) ignores return value by _tokens.add(token) (contracts/TokenRegistry.sol#37)\n"
+ },
+ {
+  "id": "898c90018f2f7ebd2917c2436119eeb765f3bee81411b9918ce5707b4028bf10",
+  "check": "unused-return",
+  "impact": "Medium",
+  "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) ignores return value by IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155)",
+  "motiv": "Intentionat: suma spusa de adaptor nu este crezuta; conteaza numai diferenta de sold masurata de contract.",
+  "description": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) ignores return value by IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155)\n"
+ },
+ {
+  "id": "d78b84955110b7b8f0551dfc33860dab9bc70e626ebe9f785a5273b941f2b19d",
+  "check": "unused-return",
+  "impact": "Medium",
+  "unde": "RouterRegistry.approveAdapter(address,address[]) (contracts/RouterRegistry.sol#23-33) ignores return value by _adapters.add(adapter) (contracts/RouterRegistry.sol#30)",
+  "motiv": "Intentionat: aprobarea unui adaptor existent ii reconfirma codehash-ul.",
+  "description": "RouterRegistry.approveAdapter(address,address[]) (contracts/RouterRegistry.sol#23-33) ignores return value by _adapters.add(adapter) (contracts/RouterRegistry.sol#30)\n"
+ },
+ {
+  "id": "fe63644f59731f6ed8035f8c5cc2e01964786550a088c992abe8709bd69fc7b8",
+  "check": "unused-return",
+  "impact": "Medium",
+  "unde": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) ignores return value by (None,answer,startedAt,None,None) = sequencerFeed.latestRoundData() (contracts/libraries/OracleLib.sol#24)",
+  "motiv": "Sunt folosite starea si ora pornirii; restul valorilor nu spun nimic despre sequencer.",
+  "description": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) ignores return value by (None,answer,startedAt,None,None) = sequencerFeed.latestRoundData() (contracts/libraries/OracleLib.sol#24)\n"
+ },
+ {
+  "id": "047fe2302335372e533bc1d64d3dd0420876375a0cbd2e9bc59abb5797d130cd",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: received = tokenOut.balanceOf(address(this)) - balanceBefore (contracts/ZyPArbitrage.sol#156) Calls stack containing the loop: AaveFlashLoan.executeOperation(address,uint256,uint256,address,bytes) ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes)",
+  "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul.",
+  "description": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: received = tokenOut.balanceOf(address(this)) - balanceBefore (contracts/ZyPArbitrage.sol#156)\n\tCalls stack containing the loop:\n\t\tAaveFlashLoan.executeOperation(address,uint256,uint256,address,bytes)\n\t\tZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes)\n"
+ },
+ {
+  "id": "4e5ddd7d16a559f049b5562b82a783f397008a392c6ea6a9eacb537b3510693a",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155) Calls stack containing the loop: AaveFlashLo",
+  "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul.",
+  "description": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155)\n\tCalls stack containing the loop:\n\t\tAaveFlashLoan.executeOperation(address,uint256,uint256,address,bytes)\n\t\tZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes)\n"
+ },
+ {
+  "id": "60995eb3dcf19e81de34178a1155515d66b086c10f2b9447863bc8932cafcfd3",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.globalState() (contracts/ZyPArbitrage.sol#167-169) Calls stack containing the loop: ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)",
+  "motiv": "Intentionat: protectia dinaintea imprumutului citeste cel mult 5 fonduri, numai prin functii de citire (staticcall). Adresele vin de la executor; un fond ales gresit poate cel mult sa anuleze tranzactia, inainte de orice schimb.",
+  "description": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.globalState() (contracts/ZyPArbitrage.sol#167-169)\n\tCalls stack containing the loop:\n\t\tZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)\n"
+ },
+ {
+  "id": "81cb130ae9814b1be90e7ece8c52c43d18d2ac144c082115d97b7b21da797f77",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.getReserves() (contracts/ZyPArbitrage.sol#167-169) Calls stack containing the loop: ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)",
+  "motiv": "Intentionat: protectia dinaintea imprumutului citeste cel mult 5 fonduri, numai prin functii de citire (staticcall). Adresele vin de la executor; un fond ales gresit poate cel mult sa anuleze tranzactia, inainte de orice schimb.",
+  "description": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.getReserves() (contracts/ZyPArbitrage.sol#167-169)\n\tCalls stack containing the loop:\n\t\tZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)\n"
+ },
+ {
+  "id": "b0755ff3006e62bdd70d61be346d127137b97c2ddcf1d929a3ae5612bf3e0711",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.slot0() (contracts/ZyPArbitrage.sol#167-169) Calls stack containing the loop: ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)",
+  "motiv": "Intentionat: protectia dinaintea imprumutului citeste cel mult 5 fonduri, numai prin functii de citire (staticcall). Adresele vin de la executor; un fond ales gresit poate cel mult sa anuleze tranzactia, inainte de orice schimb.",
+  "description": "ZyPArbitrage._checkGuards(ArbitrageTypes.Guard[]) (contracts/ZyPArbitrage.sol#162-172) has external calls inside a loop: value = pool.slot0() (contracts/ZyPArbitrage.sol#167-169)\n\tCalls stack containing the loop:\n\t\tZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest)\n"
+ },
+ {
+  "id": "b0b779112e64a18ca66b9df5fc3fb61a2a2f6f8d8419e67a0cf474c9ec3f82f8",
+  "check": "calls-loop",
+  "impact": "Low",
+  "unde": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: balanceBefore = tokenOut.balanceOf(address(this)) (contracts/ZyPArbitrage.sol#143) Calls stack containing the loop: AaveFlashLoan.executeOperation(address,uint256,uint256,address,bytes) ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes)",
+  "motiv": "Bucla are cel mult MAX_STEPS = 5 pasi, prin adaptoare si tokenuri aprobate. Daca un pas esueaza, se anuleaza totul.",
+  "description": "ZyPArbitrage._swap(ArbitrageTypes.SwapStep,uint256,uint256) (contracts/ZyPArbitrage.sol#138-157) has external calls inside a loop: balanceBefore = tokenOut.balanceOf(address(this)) (contracts/ZyPArbitrage.sol#143)\n\tCalls stack containing the loop:\n\t\tAaveFlashLoan.executeOperation(address,uint256,uint256,address,bytes)\n\t\tZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes)\n"
+ },
+ {
+  "id": "fc0a9528435209c8fc0f077414d967508058342490d3105fa46070f04ebf971d",
+  "check": "reentrancy-benign",
+  "impact": "Low",
+  "unde": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111): External calls: - premium = _borrow(r.asset,r.amount,abi.encode(r)) (contracts/ZyPArbitrage.sol#98) - POOL.flashLoanSimple(address(this),asset,amount,params,0) (contracts/AaveFlashLoan.sol#44) State variables written after the call(s): - s.executions += 1 (contracts/ZyPArbitrage.sol#103) - s.vo",
+  "motiv": "Statistici scrise dupa apel, in spatele nonReentrant.",
+  "description": "Reentrancy in ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111):\n\tExternal calls:\n\t- premium = _borrow(r.asset,r.amount,abi.encode(r)) (contracts/ZyPArbitrage.sol#98)\n\t\t- POOL.flashLoanSimple(address(this),asset,amount,params,0) (contracts/AaveFlashLoan.sol#44)\n\tState variables written after the call(s):\n\t- s.executions += 1 (contracts/ZyPArbitrage.sol#103)\n\t- s.volume += r.amount (contracts/ZyPArbitrage.sol#104)\n\t- s.premiums += premium (contracts/ZyPArbitrage.sol#105)\n\t- s.profit += profit (contracts/ZyPArbitrage.sol#106)\n"
+ },
+ {
+  "id": "81961d45b9d2d8a00e0732b8a1a8d181c00255b9e77da9b22964ebe104af5475",
+  "check": "reentrancy-events",
+  "impact": "Low",
+  "unde": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#119-135): External calls: - received = _swap(s,current,r.deadline) (contracts/ZyPArbitrage.sol#125) - IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/",
+  "motiv": "Evenimente emise dupa schimburi, in spatele nonReentrant; nu schimba starea.",
+  "description": "Reentrancy in ZyPArbitrage._onFlashLoan(address,uint256,uint256,bytes) (contracts/ZyPArbitrage.sol#119-135):\n\tExternal calls:\n\t- received = _swap(s,current,r.deadline) (contracts/ZyPArbitrage.sol#125)\n\t\t- IDexAdapter(s.adapter).swap(IDexAdapter.SwapRequest({tokenIn:s.tokenIn,tokenOut:s.tokenOut,amountIn:amountIn,minAmountOut:s.minOut,recipient:address(this),deadline:deadline,data:s.data})) (contracts/ZyPArbitrage.sol#145-155)\n\tEvent emitted after the call(s):\n\t- SwapExecuted(r.opportunityId,i,s.adapter,s.tokenIn,s.tokenOut,current,received) (contracts/ZyPArbitrage.sol#129)\n"
+ },
+ {
+  "id": "422529c96d8adc1ca3552c7c512458d8f03217d0681d179c02c57c256c7ca867",
+  "check": "timestamp",
+  "impact": "Low",
+  "unde": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) uses timestamp for comparisons Dangerous comparisons: - startedAt == 0 || block.timestamp - startedAt < grace (contracts/libraries/OracleLib.sol#26)",
+  "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic.",
+  "description": "OracleLib.requireSequencerUp(IAggregatorV3,uint256) (contracts/libraries/OracleLib.sol#23-27) uses timestamp for comparisons\n\tDangerous comparisons:\n\t- startedAt == 0 || block.timestamp - startedAt < grace (contracts/libraries/OracleLib.sol#26)\n"
+ },
+ {
+  "id": "65a894d11b4966eb0172c36ad0f0127dffb7c90cd81de781a2f79265c0a77a7f",
+  "check": "timestamp",
+  "impact": "Low",
+  "unde": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) uses timestamp for comparisons Dangerous comparisons: - updatedAt == 0 || block.timestamp > updatedAt + heartbeat (contracts/libraries/OracleLib.sol#18)",
+  "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic.",
+  "description": "OracleLib.price(IAggregatorV3,uint256,uint8) (contracts/libraries/OracleLib.sol#15-20) uses timestamp for comparisons\n\tDangerous comparisons:\n\t- updatedAt == 0 || block.timestamp > updatedAt + heartbeat (contracts/libraries/OracleLib.sol#18)\n"
+ },
+ {
+  "id": "7cd905f73f1a3cf1040ea0346b6dec5fd1a44f87df2c524679ba668d4b2bc281",
+  "check": "timestamp",
+  "impact": "Low",
+  "unde": "ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111) uses timestamp for comparisons Dangerous comparisons: - block.timestamp > r.deadline (contracts/ZyPArbitrage.sol#87) - r.deadline > block.timestamp + MAX_DEADLINE_WINDOW (contracts/ZyPArbitrage.sol#88)",
+  "motiv": "Ora blocului este folosita la termene si la vechimea pretului, unde cateva secunde nu schimba nimic.",
+  "description": "ZyPArbitrage.execute(ArbitrageTypes.ArbitrageRequest) (contracts/ZyPArbitrage.sol#79-111) uses timestamp for comparisons\n\tDangerous comparisons:\n\t- block.timestamp > r.deadline (contracts/ZyPArbitrage.sol#87)\n\t- r.deadline > block.timestamp + MAX_DEADLINE_WINDOW (contracts/ZyPArbitrage.sol#88)\n"
+ },
+ {
+  "id": "3ae85926e2803e20bec99ee5a20b501e9ddcc08867e4f09ff9e2b144ba52f0ed",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in UniswapAdapter.swap(IDexAdapter.SwapRequest) (contracts/UniswapAdapter.sol#20-40): External call allowing reentrancy: - amountOut = ROUTER.exactInputSingle(IUniswapV3SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,fee:fee,recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimum:r.minAmountOut,sqrtPriceLimitX96:0})) (contracts/UniswapAdap",
+  "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia.",
+  "description": "Reentrancy in UniswapAdapter.swap(IDexAdapter.SwapRequest) (contracts/UniswapAdapter.sol#20-40):\n\tExternal call allowing reentrancy:\n\t- amountOut = ROUTER.exactInputSingle(IUniswapV3SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,fee:fee,recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimum:r.minAmountOut,sqrtPriceLimitX96:0})) (contracts/UniswapAdapter.sol#26-37)\n\tBalance read before the call:\n\t- balanceBefore = tokenIn.balanceOf(address(this)) (contracts/UniswapAdapter.sol#24)\n\tPossible stale balance used after the call in a condition:\n\t- spent != r.amountIn (contracts/UniswapAdapter.sol#39)\n\t\t- stale variable `spent`\n"
+ },
+ {
+  "id": "0506225a8e65c13569823674e8ac7daac29b6ee7008389c3ad68b9051bada901",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41): External call allowing reentrancy: - amountOut = _swapV3(r) (contracts/CamelotAdapter.sol#35) - ROUTER_V3.exactInputSingle(ICamelotV3SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimum:r.minAmountOut,lim",
+  "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia.",
+  "description": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):\n\tExternal call allowing reentrancy:\n\t- amountOut = _swapV3(r) (contracts/CamelotAdapter.sol#35)\n\t\t- ROUTER_V3.exactInputSingle(ICamelotV3SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimum:r.minAmountOut,limitSqrtPrice:0})) (contracts/CamelotAdapter.sol#72-82)\n\tBalance read before the call:\n\t- balanceBefore = tokenIn.balanceOf(address(this)) (contracts/CamelotAdapter.sol#34)\n\tPossible stale balance used after the call in a condition:\n\t- spent != r.amountIn (contracts/CamelotAdapter.sol#40)\n\t\t- stale variable `spent`\n"
+ },
+ {
+  "id": "2f7e936721db9ff1ae7937926335d0213577e230b47fb44a83453b6a0ffcf0f3",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41): External call allowing reentrancy: - amountOut = _swapV2(r) (contracts/CamelotAdapter.sol#37) - ROUTER_V2.swapExactTokensForTokensSupportingFeeOnTransferTokens(r.amountIn,r.minAmountOut,path,r.recipient,address(0),r.deadline) (contracts/CamelotAdapter.sol#93-95) Balance read before the call: - balanceB",
+  "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia.",
+  "description": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):\n\tExternal call allowing reentrancy:\n\t- amountOut = _swapV2(r) (contracts/CamelotAdapter.sol#37)\n\t\t- ROUTER_V2.swapExactTokensForTokensSupportingFeeOnTransferTokens(r.amountIn,r.minAmountOut,path,r.recipient,address(0),r.deadline) (contracts/CamelotAdapter.sol#93-95)\n\tBalance read before the call:\n\t- balanceBefore = tokenIn.balanceOf(address(this)) (contracts/CamelotAdapter.sol#34)\n\tPossible stale balance used after the call in a condition:\n\t- spent != r.amountIn (contracts/CamelotAdapter.sol#40)\n\t\t- stale variable `spent`\n"
+ },
+ {
+  "id": "e71f6ea5d7be783cc188f2ac04f2f46ef121c617abfc38e0174660e780873831",
+  "check": "reentrancy-balance",
+  "impact": "High",
+  "unde": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41): External call allowing reentrancy: - amountOut = _swapV4(r) (contracts/CamelotAdapter.sol#36) - ROUTER_V4.exactInputSingle(ICamelotV4SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,deployer:address(0),recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimu",
+  "motiv": "Adaptorul nu pastreaza fonduri intre tranzactii. Soldul este citit ca sa refuze un schimb facut pe jumatate; un transfer strain in timpul apelului poate doar anula tranzactia.",
+  "description": "Reentrancy in CamelotAdapter.swap(IDexAdapter.SwapRequest) (contracts/CamelotAdapter.sol#30-41):\n\tExternal call allowing reentrancy:\n\t- amountOut = _swapV4(r) (contracts/CamelotAdapter.sol#36)\n\t\t- ROUTER_V4.exactInputSingle(ICamelotV4SwapRouter.ExactInputSingleParams({tokenIn:r.tokenIn,tokenOut:r.tokenOut,deployer:address(0),recipient:r.recipient,deadline:r.deadline,amountIn:r.amountIn,amountOutMinimum:r.minAmountOut,limitSqrtPrice:0})) (contracts/CamelotAdapter.sol#56-67)\n\tBalance read before the call:\n\t- balanceBefore = tokenIn.balanceOf(address(this)) (contracts/CamelotAdapter.sol#34)\n\tPossible stale balance used after the call in a condition:\n\t- spent != r.amountIn (contracts/CamelotAdapter.sol#40)\n\t\t- stale variable `spent`\n"
+ }
 ]

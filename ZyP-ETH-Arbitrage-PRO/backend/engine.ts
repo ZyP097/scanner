@@ -266,7 +266,7 @@ export class Engine {
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
     const loanUsd = toNumber(amount, asset.decimals) * usd;
     const contractMinProfit = this.executor.contractState?.limits[asset.symbol]?.minProfit ?? floor;
-    const risk = assess({ mode: this.mode, settings: s, route, costs, contractMinProfit, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
+    const risk = assess({ mode: this.mode, settings: s, route, costs, contractMinProfit, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool)), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
     const mev = assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT);
     const o: Opportunity = { id, detectedAt, blockNumber: block, route, strategy: route.strategy, asset, amount, outs: q.outs, costs, risk, ai, status: risk.approved ? "APPROVED" : "REJECTED", mode: this.mode, timeline: [
       { step: "Detectată", at: detectedAt, ok: true, detail: `diferență de ${percent(e.marginBps, 3)} după taxele DEX` },

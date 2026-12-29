@@ -4,7 +4,8 @@ import { clamp, dollars, human, percent, toNumber } from "../shared/util.js";
 
 export interface RiskContext {
   mode: Mode; settings: Settings; route: Route; costs: CostBreakdown; contractMinProfit: bigint; ai: AiAnalysis; loanUsd: number; ageMs: number; simulation: { ok: boolean; reason: string | null };
-  deviationsBps: number[]; sequencerUp: boolean | null; emergencyStop: boolean; breakerOpen: boolean;
+  /** Abaterea fiecarui fond fata de Chainlink; null = necunoscuta. */
+  deviationsBps: (number | null)[]; sequencerUp: boolean | null; emergencyStop: boolean; breakerOpen: boolean;
   today: { gasUsd: number; exposureUsd: number }; failedInARow: number; pending: number; states: Map<string, PoolState>;
 }
 /** O incercare pierduta se opreste inainte de imprumut: in testele cu fondurile originale a consumat 7% din gasul unei tranzactii reusite. Socotim 20%. */
@@ -14,7 +15,7 @@ const signed = (v: bigint, decimals: number) => (v < 0n ? -toNumber(-v, decimals
 
 /** Toate limitele, verificate de fiecare data. O singura verificare picata respinge oportunitatea. */
 export function assess(c: RiskContext): RiskAssessment {
-  const s = c.settings, { costs, route } = c, liquidity = Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), deviation = Math.max(0, ...c.deviationsBps.map(Math.abs)), gwei = Number(costs.gasPriceWei) / 1e9;
+  const s = c.settings, { costs, route } = c, liquidity = Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), known = c.deviationsBps.filter((d): d is number => d !== null), blind = known.length < c.deviationsBps.length, deviation = Math.max(0, ...known.map(Math.abs)), gwei = Number(costs.gasPriceWei) / 1e9;
   const symbols = [...new Set(route.legs.flatMap((l) => [l.tokenIn.symbol, l.tokenOut.symbol]))], dexes = [...new Set(route.legs.map((l) => l.pool.dex))];
   const asset = (v: bigint) => `${human(signed(v, route.asset.decimals), 6, 0)} ${route.asset.symbol}`;
   const p = c.ai.executionProbability, spent = costs.gasCostUsd + costs.priorityFeeUsd, expected = p === null ? null : p * costs.netProfitUsd - (1 - p) * spent * LOST_SHARE;
@@ -42,7 +43,7 @@ export function assess(c: RiskContext): RiskAssessment {
     { id: "loan", label: "Împrumut maxim", ok: c.loanUsd <= s.maxLoanUsd, value: usd(c.loanUsd), limit: `maximum ${usd(s.maxLoanUsd)}` },
     { id: "impact", label: "Impact asupra prețului", ok: costs.priceImpactBps <= s.maxPriceImpactBps, value: bps(costs.priceImpactBps), limit: `maximum ${bps(s.maxPriceImpactBps)}` },
     { id: "liquidity", label: "Lichiditatea celui mai mic fond", ok: liquidity >= s.minPoolLiquidityUsd, value: usd(liquidity), limit: `minimum ${usd(s.minPoolLiquidityUsd)}` },
-    { id: "oracle", label: "Abatere față de Chainlink", ok: deviation <= s.maxOracleDeviationBps, value: bps(deviation), limit: `maximum ${bps(s.maxOracleDeviationBps)}` },
+    { id: "oracle", label: "Abatere față de Chainlink", ok: !blind && deviation <= s.maxOracleDeviationBps, value: blind ? "necunoscută" : bps(deviation), limit: `maximum ${bps(s.maxOracleDeviationBps)}` },
     { id: "sequencer", label: "Sequencer Arbitrum", ok: c.sequencerUp === true, value: c.sequencerUp === null ? "necunoscut" : c.sequencerUp ? "funcționează" : "oprit", limit: "funcționează" },
     { id: "gasPrice", label: "Prețul gasului", ok: gwei <= s.maxGasPriceGwei, value: `${human(gwei, 4)} gwei`, limit: `maximum ${human(s.maxGasPriceGwei, 3, 0)} gwei` },
     { id: "gasBudget", label: "Buget zilnic de gas", ok: c.today.gasUsd + spent <= s.maxDailyGasUsd, value: usd(c.today.gasUsd + spent), limit: `maximum ${usd(s.maxDailyGasUsd)}` },

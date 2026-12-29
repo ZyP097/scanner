@@ -7,9 +7,10 @@ import { readFileSync } from "node:fs";
 import { createServer as http, type Server } from "node:http";
 import { type AddressInfo, connect, createServer as tcp, type Socket } from "node:net";
 import { after, afterEach, before, describe, it } from "node:test";
-import { Contract, parseEther, parseUnits } from "ethers";
+import { Contract, Interface, parseEther, parseUnits, toBeHex, Transaction, zeroPadValue } from "ethers";
 import { createServer } from "../api/server.js";
 import { Cache } from "../cache/redis.js";
+import { loadArtifact } from "../config/network.js";
 import { Database } from "../db/database.js";
 import { Alerts } from "../monitoring/alerts.js";
 import { sleep } from "../shared/util.js";
@@ -112,6 +113,21 @@ describe("Verificare cap-coada", { timeout: 275_000 }, () => {
     assert.equal(t?.hash, undefined, `profitul a plecat la ${stranger}; motorul spune: verificat, net ${t?.net_profit_usd} $, puncte picate in lista LIVE: ${(await e.checklist()).filter((x) => !x.ok).length}`);
   });
 
+  it("E20 un server RPC care inventeaza un receipt nu produce un profit 'verificat'", async () => {
+    const abi = new Interface(loadArtifact("ZyPArbitrage").abi), servers: Server[] = [], BLOCK = "0x" + "ab".repeat(32); let fake: any = null; undo.push(() => servers.forEach((s) => { s.close(); s.closeAllConnections(); }));
+    const node = async (delay: number, liar: boolean) => { const s = http(async (q, r) => {
+      let d = ""; for await (const c of q) d += c; const b = JSON.parse(d), reply = (x: object) => r.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, ...x })), forward = async () => (await fetch(w.world.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: d })).text(); if (delay) await sleep(delay);
+      if (b.method === "eth_getLogs" && b.params[0].blockHash === BLOCK) return reply({ error: { code: -32000, message: "unknown block" } }); // ca geth si Nitro
+      if (b.method === "eth_getTransactionReceipt" && liar && fake?.transactionHash === b.params[0]) return reply({ result: fake });
+      if (b.method !== "eth_sendRawTransaction") return r.end(await forward());
+      const tx = Transaction.from(b.params[0]); // tranzactia nu ajunge niciodata in retea; serverul mincinos pretinde ca a reusit
+      if (liar && tx.data.length > 2) { const x = abi.decodeFunctionData("execute", tx.data)[0], profit = x.minProfit + 1_000n, at = { blockHash: BLOCK, blockNumber: toBeHex(await w.rpc.getBlockNumber()), transactionHash: tx.hash, transactionIndex: "0x0", removed: false };
+        fake = { ...at, from: tx.from, to: tx.to, contractAddress: null, status: "0x1", type: "0x2", gasUsed: "0x99999", cumulativeGasUsed: "0x99999", effectiveGasPrice: "0x10000", logsBloom: "0x" + "00".repeat(256), logs: [{ ...at, logIndex: "0x0", address: tx.to, ...abi.encodeEventLog("ArbitrageExecuted", [x.opportunityId, x.asset, x.amount, 0n, profit, w.world.treasury]) }, { ...at, logIndex: "0x1", address: x.asset, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", zeroPadValue(tx.to!, 32), zeroPadValue(w.world.treasury, 32)], data: toBeHex(profit, 32) }] }; }
+      return reply({ result: tx.hash });
+    }); await new Promise<void>((f) => s.listen(0, "127.0.0.1", f)); servers.push(s); return `http://127.0.0.1:${(s.address() as AddressInfo).port}`; };
+    const e = await w.fresh("SIMULATION", { RPC_URLS: `${await node(0, true)},${await node(40, false)}` }); await e.updateSettings({ txDeadlineSeconds: 5 }, "test"); await w.live(e); await w.gap(); const t = await until("un rezultat", async () => (await w.transactions()).find((x) => x.status !== "PENDING"), 60_000); await sleep(500);
+    assert.equal(await w.rpc.getTransactionReceipt(t.hash), null); const [now] = await w.transactions(); assert.deepEqual({ verificat: now.status === "SUCCESS" && now.balance_verified === true, realizat: (await w.db.analytics()).live.realizedProfitUsd }, { verificat: false, realizat: 0 }, "tranzactia nu exista in retea");
+  });
   it("E19 o tranzactie blocata este inlocuita cu una care plateste mai mult decat ea", async () => {
     const e = await w.fresh("SIMULATION"); await e.updateSettings({ txDeadlineSeconds: 5 }, "test"); e.emergencyStop("test"); await w.gap(); await w.rpc.send("evm_setAutomine", [false]); e.resume("test"); await w.live(e); await until("in retea", () => e.executor.pending); e.emergencyStop("test"); // fara alte trimiteri
     await until("renuntarea", () => count("DROPPED"), 60_000); await sleep(1_500); const own = e.executor.wallet!.address.toLowerCase(), waiting = ((await w.rpc.send("eth_getBlockByNumber", ["pending", true])).transactions as any[]).filter((t) => t.from === own); await w.rpc.send("evm_mine", []); await w.rpc.send("evm_setAutomine", [true]);

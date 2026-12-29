@@ -9,6 +9,8 @@ W=$(docker compose exec -T backend node -e 'const W = require("ws"), w = new W("
 [ "$W" = state ] && ok "dashboardul primeste date in timp real prin WebSocket" || fail "WebSocket: $W"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/metrics")" = 404 ] && ok "metricile nu se vad din afara" || fail "metricile se vad din afara"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/emergency-stop")" = 401 ] && ok "administrarea cere token" || fail "administrarea nu cere token"
+# proba de mai jos apasa oprirea de urgenta si apoi reporneste: pe un sistem in LIVE sau oprit de siguranta ar strica starea lui
+STATE=$(curl -fsS "$URL/api/overview"); if echo "$STATE" | grep -q '"mode":"LIVE"' || echo "$STATE" | grep -qE '"(emergencyStop|open)":true'; then fail "motorul este in LIVE sau oprit de siguranta; restul verificarilor se fac numai in simulare"; fi
 T=$(grep '^ADMIN_TOKEN=' .env | cut -d= -f2); C() { curl -fsS -X "$1" -H "authorization: Bearer $T" "$URL$2"; }
 C POST /api/emergency-stop | grep -q '"emergencyStop":true' && C POST /api/resume | grep -q '"emergencyStop":false' && ok "oprirea de urgenta si repornirea functioneaza" || fail "oprirea de urgenta"
 G=""; for i in $(seq 20); do G=$(docker compose exec -T backend node -e 'fetch("http://127.0.0.1:4000/api/live/checklist").then((r) => r.json()).then((x) => console.log(x.items.filter((i) => i.ok).map((i) => i.id).join(" ")))' | tr -d '\r'); [[ " $G " == *" addresses "* ]] && break; sleep 3; done

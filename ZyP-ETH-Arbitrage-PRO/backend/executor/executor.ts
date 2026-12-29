@@ -65,7 +65,7 @@ export class Executor {
 
   /** TEST lucreaza doar cu un nod local de dezvoltare. Verificam nodul, nu ne bazam pe adresa. */
   static async isLocalFork(provider: FailoverProvider): Promise<boolean> {
-    try { return /hardhat|anvil|edr/i.test(String(await provider.send("web3_clientVersion", []))); } catch { return false; }
+    return (await provider.askEach("web3_clientVersion", [])).some((v) => /hardhat|anvil|edr/i.test(String(v)));
   }
 
   /** Ora la care va fi executat blocul urmator. Pe un fork local ceasul retelei poate fi inaintea ceasului nostru. */
@@ -75,7 +75,7 @@ export class Executor {
   }
 
   /** Citeste din timp nonce-ul, ca prima tranzactie sa nu mai astepte un drum pana la retea. */
-  async prepare() { if (this.wallet && !this.busy) this.nextNonce = await this.d.provider.getTransactionCount(this.wallet.address, "pending"); }
+  async prepare() { if (!this.wallet || this.nextNonce !== null) return; const n = await this.d.provider.getTransactionCount(this.wallet.address, "pending"); if (!this.busy) this.nextNonce ??= n; } // o tranzactie semnata intre timp stie mai bine
 
   private step(o: Opportunity, step: string, ok: boolean, detail: string) { o.timeline.push({ step, at: Date.now(), ok, detail }); return ok; }
   private async finish(o: Opportunity, status: Opportunity["status"]) {
@@ -162,10 +162,22 @@ export class Executor {
     if (results.every((r) => r.status === "rejected" && !/already known|nonce too low/i.test(String(r.reason?.message ?? r.reason)))) throw new Error(`trimiterea a eșuat: ${errorText((results[0] as PromiseRejectedResult).reason)}`);
   }
 
-  /** everywhere = la toate serverele deodata: cel mai rapid dintre ele poate sa nu aiba inca blocul. */
+  /**
+   * Receipt-ul, numai daca blocul lui exista si la alt server: un singur server poate minti sau poate fi pe alta ramura a retelei.
+   * everywhere = cauta la toate serverele deodata, fiindca cel mai rapid dintre ele poate sa nu aiba inca blocul.
+   */
   private async receipt(hash: string, everywhere = false): Promise<TransactionReceipt | null> {
-    const { provider } = this.d; if (!everywhere) return provider.getTransactionReceipt(hash).catch(() => null);
-    const raw = await provider.askAll("eth_getTransactionReceipt", [hash]); return raw?.blockNumber ? provider._wrapTransactionReceipt(raw, provider._network) : null;
+    const { provider } = this.d, found = everywhere ? await provider.askEach("eth_getTransactionReceipt", [hash]) : [await provider.send("eth_getTransactionReceipt", [hash]).catch(() => null)];
+    for (const raw of found) if (raw?.blockNumber && (await this.genuine(raw))) return provider._wrapTransactionReceipt(raw, provider._network);
+    return null;
+  }
+  private async genuine(raw: { blockNumber: string; blockHash: string }): Promise<boolean> {
+    const { provider } = this.d; if (provider.endpoints.length === 1) return true;
+    for (let k = 0; ; k++) {
+      const hashes = (await provider.askEach("eth_getBlockByNumber", [raw.blockNumber, false])).map((b) => b.hash), same = hashes.filter((h) => h === raw.blockHash).length;
+      if (hashes.length > 1 || k === 8) { if (same * 2 > hashes.length) return true; logger.error({ block: raw.blockNumber, hash: raw.blockHash }, "receipt dintr-un bloc pe care celelalte servere nu îl au"); return false; }
+      await sleep(400); // ceilalti nu au ajuns inca la acest bloc
+    }
   }
 
   private async confirm(o: Opportunity, row: TransactionRow, asset: string, usd: number, eth: number, recipient: string, sendError: string | null, fees: Fees) {
@@ -173,7 +185,7 @@ export class Executor {
     for (let n = 1; !receipt && Date.now() < until; n++) { receipt = await this.receipt(row.hash, n % 8 === 0); if (!receipt) await sleep(250); }
     receipt ??= await this.receipt(row.hash, true);
     if (!receipt) {
-      const mined = await d.provider.getTransactionCount(this.wallet!.address, "latest"), known = await d.provider.askAll("eth_getTransactionByHash", [row.hash]);
+      const mined = await d.provider.getTransactionCount(this.wallet!.address, "latest"), known = (await d.provider.askEach("eth_getTransactionByHash", [row.hash])).length > 0;
       row.status = "DROPPED"; row.error = mined > row.nonce ? "nonce folosit de altă tranzacție" : sendError && !known ? `nu a ajuns în rețea: ${sendError}` : "neconfirmată până la termenul-limită"; row.confirmedAt = Date.now(); this.nextNonce = null;
       await d.db.saveTransaction(row); if (mined <= row.nonce && known) await this.cancel(row.nonce, row.mode, fees);
       this.step(o, "Confirmare", false, row.error); await this.finish(o, "FAILED"); d.bus.notify("TRADE_FAILED", "warning", `Tranzacție fără rezultat: ${row.path}`, { hash: row.hash, motiv: row.error }); d.breaker.failure(row.error); return;
@@ -198,11 +210,12 @@ export class Executor {
     const { provider } = this.d, topic = (a: string) => zeroPadValue(a.toLowerCase(), 32), sum = (logs: readonly { data: string }[]) => logs.reduce((v, l) => v + BigInt(l.data), 0n);
     const received = sum(r.logs.filter((l) => l.address.toLowerCase() === asset.toLowerCase() && l.topics[0] === TRANSFER && l.topics[1] === topic(this.contract!.address) && l.topics[2] === topic(recipient))); if (received < profit) return false;
     const balance = async (block: number) => BigInt(await provider.send("eth_call", [{ to: asset, data: erc20.encodeFunctionData("balanceOf", [recipient]) }, "0x" + block.toString(16)]));
+    let short = false; // soldul a fost citit si nu a crescut destul
     for (let k = 1; k <= 4; k++) try {
-      const [after, before] = await Promise.all([balance(r.blockNumber), balance(r.blockNumber - 1)]); if (after - before >= profit) return true;
+      const [after, before] = await Promise.all([balance(r.blockNumber), balance(r.blockNumber - 1)]); if (after - before >= profit) return true; short = true;
       return after - before + sum(await provider.send("eth_getLogs", [{ address: asset, blockHash: r.blockHash, topics: [TRANSFER, topic(recipient)] }])) >= profit;
     } catch (e) { logger.warn(`soldul trezoreriei: ${errorText(e)}`); await sleep(400 * k); }
-    logger.warn("soldul trezoreriei nu a putut fi citit; ramane dovada din evenimentul Transfer"); return true;
+    logger.warn(short ? "soldul trezoreriei nu a crescut cu profitul, iar ieșirile din același bloc nu se pot citi" : "soldul trezoreriei nu a putut fi citit; rămâne dovada din evenimentul Transfer"); return !short;
   }
 
   /** Rezultatul real: receipt, evenimentul contractului si soldul trezoreriei inainte si dupa bloc. */
@@ -234,7 +247,7 @@ export class Executor {
   private lostAt = 0;
   async recover() {
     if (!this.d.db.ok) return; const recipient = this.d.env.TREASURY_ADDRESS ?? this.contractState?.profitRecipient, lost = Date.now() - this.lostAt > 60_000; if (!recipient) return; if (lost) this.lostAt = Date.now();
-    for (const t of await this.d.db.pendingTransactions(lost)) {
+    for (const t of await this.d.db.pendingTransactions(this.d.env.EXECUTION_MODE === "TEST" ? "TEST" : "LIVE", lost)) {
       if (this.inFlight.has(t.hash)) continue;
       const token = Object.values(this.d.net.tokens).find((x) => x.symbol === t.asset), usd = token ? this.d.oracle.usd(token.address) : null, eth = this.d.oracle.eth;
       if (!token || usd === null || eth === null) continue;

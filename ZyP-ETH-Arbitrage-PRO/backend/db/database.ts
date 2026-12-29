@@ -21,7 +21,7 @@ export class Database {
   ok = false;
 
   constructor(url: string) {
-    this.pool = new pg.Pool({ connectionString: url, max: 8, connectionTimeoutMillis: 4_000, idleTimeoutMillis: 30_000 });
+    this.pool = new pg.Pool({ connectionString: url, max: 8, connectionTimeoutMillis: 4_000, idleTimeoutMillis: 30_000, query_timeout: 10_000 /* o conexiune care tace nu are voie sa blocheze motorul */ });
     this.pool.on("error", () => { this.ok = false; });
   }
   async ping(): Promise<boolean> { try { await this.pool.query("SELECT 1"); this.ok = true; } catch { this.ok = false; } return this.ok; }
@@ -88,8 +88,8 @@ export class Database {
       t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null, t.priorityFeeWei?.toString() ?? null, t.priorityFeeUsd ?? null]);
   }
   transactions(limit = 100) { return this.q("SELECT * FROM transactions ORDER BY submitted_at DESC LIMIT $1", [limit]); }
-  /** Cele fara rezultat; cu lost = true si cele declarate pierdute in ultima ora, fiindca un raspuns intarziat inca poate veni. */
-  pendingTransactions(lost = false) { return this.q("SELECT * FROM transactions WHERE status='PENDING' OR ($1 AND status='DROPPED' AND submitted_at > now() - interval '1 hour') ORDER BY nonce", [lost]); }
+  /** Cele fara rezultat din modul dat (un motor de proba nu se atinge de tranzactiile reale); cu lost = true si cele declarate pierdute in ultima ora, fiindca un raspuns intarziat inca poate veni. */
+  pendingTransactions(mode: "TEST" | "LIVE", lost = false) { return this.q("SELECT * FROM transactions WHERE mode=$1 AND (status='PENDING' OR ($2 AND status='DROPPED' AND submitted_at > now() - interval '1 hour')) ORDER BY nonce", [mode, lost]); }
   /**
    * Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile.
    * In bugetul de gas nu intra oferta unei tranzactii reusite: ea este o parte din castig, nu o cheltuiala. La cele anulate intra tot.

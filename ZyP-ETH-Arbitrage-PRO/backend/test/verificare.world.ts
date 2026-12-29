@@ -23,7 +23,7 @@ export async function openWorld() {
   const engine = (mode: "TEST" | "SIMULATION", extra: Record<string, string> = {}, database: Database = db) => {
     const env = loadEnv({ EXECUTION_MODE: mode, TEST_RPC_URL: world.rpc, RPC_URLS: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, TREASURY_ADDRESS: world.treasury, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150", LIVE_TRADING_ALLOWED: "true", AUDIT_REPORT_URL: "https://exemplu.invalid/nu-este-un-audit-doar-un-test", ...extra });
     const net = loadNetwork("local", chain.file.replace(".json", ".network.json")); net.sequencerEndpoint = sequencer; const e = new Engine(env, net, database, cache);
-    if (mode === "SIMULATION") { const p = e.provider as any, send = p.send; p.send = function (m: string, a: any[]) { return m === "web3_clientVersion" ? Promise.resolve("nitro/v3/linux-amd64") : send.call(this, m, a); }; } // ca un server public
+    if (mode === "SIMULATION") { const p = e.provider as any, send = p.send, each = p.askEach, VERSION = "nitro/v3/linux-amd64"; p.send = function (m: string, a: any[]) { return m === "web3_clientVersion" ? Promise.resolve(VERSION) : send.call(this, m, a); }; p.askEach = function (m: string, a: any[]) { return m === "web3_clientVersion" ? Promise.resolve([VERSION]) : each.call(this, m, a); }; } // ca un server public
     return e;
   };
   /** Analizatorul are deja istoric, ca in LIVE dupa o luna de simulare. */

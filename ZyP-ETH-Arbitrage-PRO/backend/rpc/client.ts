@@ -75,10 +75,10 @@ export class FailoverProvider extends JsonRpcApiProvider {
     return { result: (answer as JsonRpcResult).result, host };
   }
 
-  /** Intreaba toate serverele si ia primul raspuns care nu este gol: cel mai rapid server poate sa nu aiba inca ultimul bloc. */
-  async askAll(method: string, params: unknown[]): Promise<any> {
-    const each = this.endpoints.filter((e) => !e.wrongNetwork).map(async (e) => { const j = (await this.post(e, this.request(method, params))) as JsonRpcResult & JsonRpcError; if (j.error || j.result === null || j.result === undefined) throw new Error("gol"); return j.result; });
-    return Promise.any(each).catch(() => null);
+  /** Intreaba toate serverele si intoarce fiecare raspuns care nu este gol: cel mai rapid server poate sa nu aiba inca ultimul bloc, iar unul singur poate gresi. */
+  async askEach(method: string, params: unknown[]): Promise<any[]> {
+    const answers = await Promise.all(this.endpoints.filter((e) => !e.wrongNetwork).map(async (e) => { try { const j = (await this.post(e, this.request(method, params))) as JsonRpcResult & JsonRpcError; return j.error ? null : j.result; } catch { return null; } }));
+    return answers.filter((x) => x !== null && x !== undefined);
   }
 
   /** Un server care raspunde, dar a ramas la un bloc vechi: il lasam deoparte un minut. */

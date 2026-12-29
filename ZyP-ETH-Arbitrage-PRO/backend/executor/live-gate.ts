@@ -41,7 +41,7 @@ export function liveChecklist(g: GateInput): GateItem[] {
   add("wallet", "Portofelul botului este autorizat", !!wallet && !!c?.executorAuthorized, !wallet ? "lipsește cheia executorului pe server" : c?.executorAuthorized ? wallet.address : "portofelul nu are rolul de executor");
   const eth = wallet ? toNumber(wallet.balanceWei, 18) : 0;
   add("gas", "Portofelul are ETH pentru gas", eth >= 0.001, `${human(eth, 5)} ETH`);
-  add("adapters", "Adaptoarele aprobate duc la routerele oficiale", !!c?.adapters.uniswap && !!c?.adapters.camelot, c ? `Uniswap ${c.adapters.uniswap ?? "lipseste"}, Camelot ${c.adapters.camelot ?? "lipseste"}` : "necunoscut");
+  add("adapters", "Adaptoarele au codul din proiect și duc la routerele oficiale", !!c?.adapters.uniswap && !!c?.adapters.camelot, c ? `Uniswap ${c.adapters.uniswap ?? "lipseste"}, Camelot ${c.adapters.camelot ?? "lipseste"}` : "necunoscut");
   const limits = c ? Object.entries(c.limits) : [];
   add("limits", "Limite de risc configurate în contract", limits.length > 0 && limits.every(([, l]) => l.maxLoan > 0n && l.minProfit > 0n) && settings.maxSlippageBps <= (c?.maxSlippageBps ?? 0), limits.length ? `slippage cel mult ${percent(c?.maxSlippageBps ?? 0)} în contract și ${percent(settings.maxSlippageBps)} în motor, ${limits.length} tokenuri împrumutabile` : "neconfigurate");
   const goes = c?.profitRecipient, mine = env.TREASURY_ADDRESS;
