@@ -66,7 +66,7 @@ export async function ask(list, method, params, { tries = 12, timeout = 20_000, 
     for (const s of list) if (s.in < s.max && s.off <= now && s.next <= now && (!best || s.in / s.max < best.in / best.max || (s.in / s.max === best.in / best.max && s.next < best.next))) best = s;
     if (!best) { await sleep(15); if (++spins > 8000) throw last; continue; }
     best.next = now + best.gap; i++;
-    try { const r = await send(best, method, params, timeout); if (!ok(r)) { last = new Error("gol de la " + best.host); best.off = Date.now() + 200; continue; } best.gap = Math.max(12, best.gap * 0.985); return r; }
+    try { const r = await send(best, method, params, timeout); if (!ok(r)) { last = new Error("gol de la " + best.host); best.off = Date.now() + 200; continue; } best.gap = Math.max(best.floor ?? 12, best.gap * 0.985); return r; }
     catch (e) { last = e; if (e.rpc && /execution reverted|invalid opcode/i.test(e.message)) throw e; slow(best, e); }
   }
   throw last;

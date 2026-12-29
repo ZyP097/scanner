@@ -3,5 +3,5 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OUT=/tmp/date.txt; : > "$OUT"
-timeout 300 node cercetare/sonda.mjs
+SCAN=${SCAN:-18} TOTAL=${TOTAL:-34} timeout 2280 node --max-old-space-size=11000 cercetare/colecteaza.mjs
 cat "$OUT"
