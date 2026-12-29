@@ -16,7 +16,7 @@ Simularea este mai optimistă decât realitatea: nu vede boții care ar fi ajuns
 
 | Ce | Cost |
 | --- | --- |
-| Publicarea celor trei contracte | 0,00012 ETH, circa 0,18 $ (5,9 milioane de gas la 0,02 gwei, estimat de rețea pe 29 decembrie 2026) |
+| Publicarea celor trei contracte | 0,00012 ETH, circa 0,18 $ (6,2 milioane de gas la 0,02 gwei, estimat de rețea pe 29 decembrie 2026) |
 | Configurarea, 16 pași | sub 0,10 $ |
 | Serverul și un furnizor RPC cu WebSocket | plata lunară a fiecăruia; se trece în `INFRASTRUCTURE_USD_PER_MONTH` |
 | Auditul extern | de departe cea mai mare cheltuială; de obicei mii de dolari |
