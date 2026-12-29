@@ -20,7 +20,7 @@ export interface Stage { chain: Chain; network: NetworkConfig; db: Database; cac
 
 export function liveRehearsal(stage: () => Stage) {
   let s: Stage, rpc: Awaited<ReturnType<typeof publicRpc>>, sequencer: typeof rpc, network: NetworkConfig, codehash: string, engine: Engine, api: Awaited<ReturnType<typeof createServer>>;
-  const make = (extra: Record<string, string> = {}) => new Engine(loadEnv({ EXECUTION_MODE: "SIMULATION", RPC_URLS: rpc.url, CONTRACT_ADDRESS: s.chain.world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, LIVE_TRADING_ALLOWED: "true", AUDIT_REPORT_URL: "https://exemplu.invalid/nu-este-un-audit-doar-un-test", AUDIT_CODEHASH: codehash, SCAN_INTERVAL_MS: String(s.scanMs), ...extra }), network, s.db, s.cache);
+  const make = (extra: Record<string, string> = {}) => new Engine(loadEnv({ EXECUTION_MODE: "SIMULATION", RPC_URLS: rpc.url, CONTRACT_ADDRESS: s.chain.world.contract, TREASURY_ADDRESS: s.chain.world.treasury, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, LIVE_TRADING_ALLOWED: "true", AUDIT_REPORT_URL: "https://exemplu.invalid/nu-este-un-audit-doar-un-test", AUDIT_CODEHASH: codehash, SCAN_INTERVAL_MS: String(s.scanMs), ...extra }), network, s.db, s.cache);
   const boot = async () => { engine = make(); (engine.provider as any).timeoutMs = 60_000; api = await createServer(engine, new Alerts(engine.bus, s.db, () => engine.settings)); await engine.start(); };
   const post = (url: string, payload?: object, headers: Record<string, string> = AUTH) => api.inject({ method: "POST", url, headers, payload }), activate = (phrase = CONFIRMATION_PHRASE, headers: Record<string, string> = AUTH) => post("/api/live/activate", { phrase }, headers);
   const all = () => s.db.transactions(200), live = async () => (await all()).filter((t) => t.mode === "LIVE"), wins = async () => (await live()).filter((t) => t.status === "SUCCESS"), nonce = () => s.chain.rpc.getTransactionCount(s.chain.world.executor);
@@ -48,7 +48,7 @@ export function liveRehearsal(stage: () => Stage) {
     assert.equal((await activate(CONFIRMATION_PHRASE, {})).statusCode, 401); assert.equal((await activate("activez live")).statusCode, 409); assert.equal(engine.mode, "SIMULATION");
     await (await (await pauser(2)).pause()).wait(); const r = await activate(); assert.equal(r.statusCode, 409); assert.deepEqual(refused(r), ["analyzer", "simulation", "unpaused"]); assert.equal(engine.mode, "SIMULATION"); await (await (await pauser(0)).unpause()).wait();
     const bad = async (id: string, extra: Record<string, string>) => { const e = make(extra), i = (await e.checklist()).find((x) => x.id === id)!; assert.equal(i.ok, false, `${id}: ${i.detail}`); };
-    await bad("audit", { AUDIT_CODEHASH: "0x" + "11".repeat(32) }); await bad("audit", { AUDIT_REPORT_URL: "" }); await bad("server", { LIVE_TRADING_ALLOWED: "false" }); await bad("wallet", { EXECUTOR_PRIVATE_KEY: "0x" + "22".repeat(32) }); await bad("gas", { EXECUTOR_PRIVATE_KEY: "0x" + "22".repeat(32) });
+    await bad("audit", { AUDIT_CODEHASH: "0x" + "11".repeat(32) }); await bad("audit", { AUDIT_REPORT_URL: "" }); await bad("server", { LIVE_TRADING_ALLOWED: "false" }); await bad("treasury", { TREASURY_ADDRESS: "" }); await bad("treasury", { TREASURY_ADDRESS: s.chain.world.executor }); await bad("wallet", { EXECUTOR_PRIVATE_KEY: "0x" + "22".repeat(32) }); await bad("gas", { EXECUTOR_PRIVATE_KEY: "0x" + "22".repeat(32) });
     await bad("network", { RPC_URLS: s.chain.world.rpc }); assert.equal((await live()).length, 0);
   });
 
@@ -60,7 +60,7 @@ export function liveRehearsal(stage: () => Stage) {
   });
 
   it("cu toate verificarile trecute si fraza corecta, LIVE porneste si executa diferenta", async () => {
-    const before = await treasury(), n = await nonce(), r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok))); assert.equal(r.json().mode, "LIVE"); assert.ok(r.json().items.length >= 15 && r.json().items.every((i: any) => i.ok));
+    const before = await treasury(), n = await nonce(), r = await activate(); assert.equal(r.statusCode, 200, JSON.stringify(r.json().items.filter((i: any) => !i.ok))); assert.equal(r.json().mode, "LIVE"); assert.ok(r.json().items.length >= 16 && r.json().items.every((i: any) => i.ok));
     await remaining("diferenta aprobata in simulare", async () => (await wins()).length); const [t] = await wins(), after = await treasury(); assert.equal(t.balance_verified, true); assert.ok(t.net_profit_usd >= engine.settings.minNetProfitUsd); assert.ok(after[t.asset] - before[t.asset] >= BigInt(t.profit) && BigInt(t.profit) > 0n);
     const receipt = await s.chain.rpc.getTransactionReceipt(t.hash); assert.equal(receipt!.status, 1); assert.equal(await nonce(), n + (await live()).length); // un nonce pentru fiecare tranzactie, nimic in plus
     const hashes = (list: string[]) => new Set(list.map((x) => keccak256(x))); assert.ok(hashes(rpc.sent).has(t.hash) && hashes(sequencer.sent).has(t.hash), "aceeasi tranzactie semnata, la serverul RPC si la sequencer");
@@ -78,7 +78,7 @@ export function liveRehearsal(stage: () => Stage) {
     const db = s.db as any, save = db.saveTransaction, n = await nonce(), count = (await live()).length, sent = rpc.sent.length + sequencer.sent.length; let pressed = false;
     db.saveTransaction = async function (t: any) { await save.call(this, t); if (t.status === "PENDING" && !pressed) { pressed = true; assert.equal((await post("/api/emergency-stop")).statusCode, 200); } };
     try { await gap("oprirea", () => pressed); await until("randul inchis", async () => (await live()).length > count && (await live())[0].status !== "PENDING", s.patience); } finally { db.saveTransaction = save; }
-    const [t] = await live(); assert.equal(t.status, "DROPPED"); await sleep(1_500); assert.equal(rpc.sent.length + sequencer.sent.length, sent); assert.equal(await nonce(), n); assert.equal(engine.mode, "SIMULATION"); assert.equal((await live()).length, count + 1);
+    const [t] = await live(); assert.equal(t.status, "CANCELLED"); await sleep(1_500); assert.equal(rpc.sent.length + sequencer.sent.length, sent); assert.equal(await nonce(), n); assert.equal(engine.mode, "SIMULATION"); assert.equal((await live()).length, count + 1);
   });
 
   it("dupa oprire LIVE nu revine singur; dupa o noua activare ia diferenta ramasa", async () => {

@@ -7,7 +7,8 @@ import { toJson } from "../shared/util.js";
 
 export interface TransactionRow {
   hash: string; opportunityId: string; mode: "TEST" | "LIVE"; network: string; submittedAt: number; confirmedAt?: number; blockNumber?: number; nonce: number;
-  status: "PENDING" | "SUCCESS" | "REVERTED" | "REPLACED" | "DROPPED"; asset: string; path: string; amount: bigint; loanFee?: bigint; gasUsed?: bigint; gasPrice?: bigint; profit?: bigint;
+  /** DROPPED = trimisa, dar negasita in retea. CANCELLED = oprita inainte sa plece. */
+  status: "PENDING" | "SUCCESS" | "REVERTED" | "REPLACED" | "DROPPED" | "CANCELLED"; asset: string; path: string; amount: bigint; loanFee?: bigint; gasUsed?: bigint; gasPrice?: bigint; profit?: bigint;
   /** Oferta pentru ordine: pe unitatea de gas, cum a fost semnata, si cat s-a platit cu adevarat. gasUsd le cuprinde pe amandoua. */
   priorityFeeWei?: bigint; priorityFeeUsd?: number;
   grossProfitUsd?: number; netProfitUsd?: number; gasUsd?: number; loanUsd: number; balanceVerified?: boolean; error?: string;
@@ -57,7 +58,7 @@ export class Database {
     try {
       await c.query("BEGIN");
       await c.query(`INSERT INTO opportunities (id, detected_at, block_number, mode, strategy, path, route, asset, amount, net_profit_usd, gross_profit_usd, gas_usd, loan_fee_usd, risk_score, status, reasons, costs, risk, timeline)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO UPDATE SET status=$15, reasons=$16, timeline=$19, updated_at=now()`,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO UPDATE SET mode=$4, risk_score=$14, status=$15, reasons=$16, costs=$17, risk=$18, timeline=$19, updated_at=now()`,
       [o.id, ts(o.detectedAt), o.blockNumber, o.mode, o.strategy, path, toJson(o.route.legs.map((l) => ({ pool: l.pool.id, label: l.pool.label, tokenIn: l.tokenIn.symbol, tokenOut: l.tokenOut.symbol }))), o.asset.symbol, o.amount.toString(),
         o.costs.netProfitUsd, o.costs.grossProfitUsd, o.costs.gasCostUsd, loanFeeUsd, o.risk.score, o.status, o.risk.reasons, toJson(o.costs), toJson(o.risk), toJson(o.timeline)]);
       await c.query("INSERT INTO ai_analysis (opportunity_id, classification, execution_probability, method, samples, analysis) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (opportunity_id) DO NOTHING", [o.id, o.ai.classification, o.ai.executionProbability, o.ai.method, o.ai.samples, toJson(o.ai)]);
@@ -69,12 +70,13 @@ export class Database {
     return this.q("SELECT o.*, a.analysis AS ai FROM opportunities o LEFT JOIN ai_analysis a ON a.opportunity_id = o.id WHERE ($2::timestamptz IS NULL OR o.detected_at < $2) ORDER BY o.detected_at DESC LIMIT $1", [limit, before ?? null]);
   }
 
-  async saveGap(g: GapEvent) {
+  /** test = vazuta pe o retea de proba; cele doua feluri de date nu se amesteca niciodata. */
+  async saveGap(g: GapEvent, test = false) {
     if (g.survived === null || g.lifetimeMs === null) return;
-    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived]);
+    await this.q("INSERT INTO market_gaps (id, started_at, route_id, dexes, margin_bps, features, horizon_ms, lifetime_ms, survived, test) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING", [g.id, ts(g.startedAt), g.routeId, g.dexes, g.marginBps, g.features, g.horizonMs, Math.round(g.lifetimeMs), g.survived, test]);
   }
-  async loadGaps(limit = 5_000): Promise<GapEvent[]> {
-    const r = await this.q("SELECT * FROM market_gaps ORDER BY started_at DESC LIMIT $1", [limit]);
+  async loadGaps(test = false, limit = 5_000): Promise<GapEvent[]> {
+    const r = await this.q("SELECT * FROM market_gaps WHERE test=$1 ORDER BY started_at DESC LIMIT $2", [test, limit]);
     return r.reverse().map((g) => ({ id: g.id, startedAt: +g.started_at, routeId: g.route_id, dexes: g.dexes, features: g.features, marginBps: g.margin_bps, horizonMs: g.horizon_ms, lifetimeMs: g.lifetime_ms, survived: g.survived }));
   }
 
@@ -86,7 +88,8 @@ export class Database {
       t.profit?.toString() ?? null, t.grossProfitUsd ?? null, t.netProfitUsd ?? null, t.gasUsd ?? null, t.loanUsd, t.balanceVerified ?? null, t.error ?? null, t.priorityFeeWei?.toString() ?? null, t.priorityFeeUsd ?? null]);
   }
   transactions(limit = 100) { return this.q("SELECT * FROM transactions ORDER BY submitted_at DESC LIMIT $1", [limit]); }
-  pendingTransactions() { return this.q("SELECT * FROM transactions WHERE status='PENDING' ORDER BY nonce"); }
+  /** Cele fara rezultat; cu lost = true si cele declarate pierdute in ultima ora, fiindca un raspuns intarziat inca poate veni. */
+  pendingTransactions(lost = false) { return this.q("SELECT * FROM transactions WHERE status='PENDING' OR ($1 AND status='DROPPED' AND submitted_at > now() - interval '1 hour') ORDER BY nonce", [lost]); }
   /**
    * Cat s-a consumat azi (UTC) din bugete, pentru modul dat, si cate tranzactii au reusit in ultimele 30 de zile.
    * In bugetul de gas nu intra oferta unei tranzactii reusite: ea este o parte din castig, nu o cheltuiala. La cele anulate intra tot.

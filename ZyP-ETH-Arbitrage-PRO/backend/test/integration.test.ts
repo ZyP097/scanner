@@ -25,7 +25,7 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
   before(async () => {
     assert.ok(DB && REDIS, "seteaza TEST_DATABASE_URL si TEST_REDIS_URL");
     await emptyDatabase(DB); chain = await startChain("scripts/local-world.ts", PORT); ({ world, rpc } = chain); trader = await rpc.getSigner(6);
-    db = new Database(DB); assert.deepEqual(await db.migrate(), ["001_init.sql", "002_priority_fee.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS); assert.ok(await cache.connect()); await cache.client.flushdb();
+    db = new Database(DB); assert.deepEqual(await db.migrate(), ["001_init.sql", "002_licitatie_si_probe.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS); assert.ok(await cache.connect()); await cache.client.flushdb();
     engine = await newEngine(); api = await createServer(engine, new Alerts(engine.bus, db, () => engine.settings)); await engine.start(); await engine.updateSettings({ minNetProfitUsd: 0.5, maxRiskScore: 90, minExecutionProbability: 0 }, "test");
   });
   after(async () => { await engine?.stop(); await api?.close(); await cache?.close(); await db?.close(); chain?.stop(); });

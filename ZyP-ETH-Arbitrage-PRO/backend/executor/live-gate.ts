@@ -43,7 +43,9 @@ export function liveChecklist(g: GateInput): GateItem[] {
   add("gas", "Portofelul are ETH pentru gas", eth >= 0.001, `${human(eth, 5)} ETH`);
   add("adapters", "Adaptoarele aprobate duc la routerele oficiale", !!c?.adapters.uniswap && !!c?.adapters.camelot, c ? `Uniswap ${c.adapters.uniswap ?? "lipseste"}, Camelot ${c.adapters.camelot ?? "lipseste"}` : "necunoscut");
   const limits = c ? Object.entries(c.limits) : [];
-  add("limits", "Limite de risc configurate în contract", limits.length > 0 && limits.every(([, l]) => l.maxLoan > 0n && l.minProfit > 0n) && (c?.maxSlippageBps ?? 999) <= settings.maxSlippageBps, limits.length ? `slippage ${percent(c?.maxSlippageBps ?? 0)}, ${limits.length} tokenuri împrumutabile` : "neconfigurate");
+  add("limits", "Limite de risc configurate în contract", limits.length > 0 && limits.every(([, l]) => l.maxLoan > 0n && l.minProfit > 0n) && settings.maxSlippageBps <= (c?.maxSlippageBps ?? 0), limits.length ? `slippage cel mult ${percent(c?.maxSlippageBps ?? 0)} în contract și ${percent(settings.maxSlippageBps)} în motor, ${limits.length} tokenuri împrumutabile` : "neconfigurate");
+  const goes = c?.profitRecipient, mine = env.TREASURY_ADDRESS;
+  add("treasury", "Profitul merge la trezoreria ta", !!goes && !!mine && goes.toLowerCase() === mine.toLowerCase(), !mine ? "TREASURY_ADDRESS nu este configurat pe server" : goes ? `contractul trimite la ${goes}` : "necunoscut");
   add("unpaused", "Contractul este pornit de administrator", c?.paused === false, c?.paused === false ? "pornit" : "oprit sau necunoscut");
   const fresh = !!g.lastSimulation?.ok && Date.now() - g.lastSimulation.at < 300_000;
   add("simulation", "Simulare finală reușită prin contractul publicat", fresh, g.lastSimulation ? `${g.lastSimulation.detail}, acum ${Math.round((Date.now() - g.lastSimulation.at) / 1000)} s` : "nu s-a făcut");

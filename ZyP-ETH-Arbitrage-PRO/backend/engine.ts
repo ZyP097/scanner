@@ -73,10 +73,10 @@ export class Engine {
     this.analyzer = new Analyzer(this.settings.executionLatencyMs);
     this.breaker = new CircuitBreaker(this.bus, () => this.settings.maxFailedTransactions);
     this.executor = new Executor({ env, net, provider: this.provider, lens: this.lens, gas: this.gas, oracle: this.oracle, db, cache, breaker: this.breaker, bus: this.bus, metrics: this.metrics, settings: () => this.settings, explorer: net.explorer });
-    this.analyzer.onClosed = (g) => { if (db.ok) void db.saveGap(g).catch((e) => logger.warn(errorText(e))); };
+    this.analyzer.onClosed = (g) => { if (db.ok) void db.saveGap(g, this.practice).catch((e) => logger.warn(errorText(e))); };
     this.infrastructureUsd = this.infrastructureShare(0);
     if (env.WS_RPC_URL && env.EXECUTION_MODE !== "TEST") this.heads = new HeadStream(env.WS_RPC_URL, () => this.wakeUp());
-    this.breaker.onChange = (s) => { if ((s.open || s.emergencyStop) && this.executor.mode === "LIVE") this.executor.mode = "SIMULATION"; if (db.ok) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
+    this.breaker.onChange = (s) => { if ((s.open || s.emergencyStop) && this.executor.mode === "LIVE") this.executor.mode = "SIMULATION"; if (db.ok && this.restored) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
     this.bus.on("system", (e) => void cache.publish("events", e)); // alte servicii pot asculta canalul zyp:events
     this.bus.on("opportunity", (o) => { if (!this.recent.includes(o)) { this.recent.unshift(o); this.recent.length = Math.min(this.recent.length, 200); } });
   }
@@ -85,12 +85,7 @@ export class Engine {
 
   // ---------- pornire si oprire ----------
   async start() {
-    if (this.db.ok) {
-      const saved = await this.db.getSetting<Settings>("settings"); if (saved) { const r = settingsSchema.safeParse(saved); if (r.success) this.settings = r.data; }
-      const b = await this.db.getSetting<any>("breaker"); if (b) this.breaker.restore(b);
-      this.analyzer.setHorizon(this.settings.executionLatencyMs); this.analyzer.load(await this.db.loadGaps());
-      await this.db.saveTokens(Object.values(this.net.tokens));
-    }
+    if (this.db.ok) await this.restore();
     if (this.env.EXECUTION_MODE === "TEST") {
       if (!(await Executor.isLocalFork(this.provider))) throw new Error("Modul TEST cere un fork local (Hardhat sau Anvil). Nodul configurat nu este unul.");
       this.executor.mode = "TEST";
@@ -109,15 +104,27 @@ export class Engine {
     this.every(60_000, () => this.refreshAave(), true);
     this.every(3_600_000, async () => { this.addressChecks = await verifyNetworkAddresses(this.provider, this.net); if (this.env.EXECUTION_MODE !== "TEST") this.sequencerEndpoint = await checkSequencerEndpoint(this.net); if (this.db.ok) await this.db.prune(); }, true);
     this.every(30_000, () => this.executor.refreshContract());
-    if (this.db.ok) this.every(60_000, () => this.executor.recover()); // o tranzactie ramasa fara rezultat este cautata pana cand il are
+    this.every(5_000, () => this.executor.recover()); // o tranzactie ramasa fara rezultat este cautata pana cand il are
     this.heads?.start(); void this.loop();
     void sleep(1_500).then(() => this.refreshRows()).catch((e) => logger.warn(errorText(e))); // tabelul apare imediat dupa prima scanare
     logger.info({ fonduri: this.pools.length, mod: this.mode, servere: this.provider.endpoints.length }, "motor pornit");
     this.bus.notify("BOT_STARTED", "info", `Bot pornit în modul ${this.mode}, ${this.pools.length} fonduri urmărite`);
   }
+  /** Setarile, opririle si istoricul analizatorului. Daca baza de date porneste mai greu decat motorul, se citesc cand apare; pana atunci nu se executa nimic. */
+  private restored = false; private changed = false;
+  private async restore() {
+    await this.db.migrate(); const saved = settingsSchema.safeParse(await this.db.getSetting<Settings>("settings")), b = await this.db.getSetting<any>("breaker");
+    if (saved.success && !this.changed) this.settings = saved.data; else if (this.changed) await this.db.putSetting("settings", this.settings, "sistem");
+    const stopped = this.breaker.blocked; if (b && !stopped) this.breaker.restore(b); // o oprire facuta intre timp ramane
+    this.analyzer.setHorizon(this.settings.executionLatencyMs); this.analyzer.load(await this.db.loadGaps(this.practice)); await this.db.saveTokens(Object.values(this.net.tokens));
+    this.restored = true; if (stopped) await this.db.putSetting("breaker", this.breaker.state(), "sistem");
+  }
+  /** Retea de proba: ce se intampla aici nu spune nimic despre concurenta de pe piata reala. */
+  private get practice() { return this.env.EXECUTION_MODE === "TEST"; }
+
   async stop() {
-    this.stopping = true; this.running = false; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
-    for (let i = 0; i < 240 && this.executor.pending > 0; i++) await sleep(250); // o tranzactie trimisa isi primeste rezultatul; altfel il cautam la pornire
+    this.stopping = true; this.running = false; this.executor.closed = true; this.heads?.stop(); this.wake?.(); for (const t of this.timers) clearInterval(t);
+    for (let i = 0; i < 240 && this.executor.working; i++) await sleep(250); // o tranzactie trimisa isi primeste rezultatul; altfel il cautam la pornire
     this.bus.notify("BOT_STOPPED", "info", `Bot oprit după ${this.scans} scanări`);
     await sleep(300);
   }
@@ -152,10 +159,9 @@ export class Engine {
   }
 
   async scan() {
-    const pools = this.pools, calls = pools.map(stateCalls), { blockNumber, results } = await this.multicall.read(calls.flat());
-    this.scans++; this.lastScanAt = Date.now(); this.metrics.inc("zyp_scans_total", "Scanări făcute");
-    if (blockNumber !== null && this.lastBlock !== null && blockNumber < this.lastBlock) return; // server ramas in urma
-    this.lastBlock = blockNumber;
+    const pools = this.pools, calls = pools.map(stateCalls), read = await this.newest(calls.flat());
+    this.scans++; this.metrics.inc("zyp_scans_total", "Scanări făcute"); if (!read) return;
+    const { blockNumber, results } = read; this.lastScanAt = Date.now(); this.lastBlock = blockNumber;
     const raw = results.join(), now = Date.now();
     if (raw !== this.lastRaw) {
       this.lastRaw = raw; this.changes++;
@@ -178,6 +184,19 @@ export class Engine {
     this.deciding = true;
     void this.decide(good, blockNumber).catch((x) => logger.warn(errorText(x))).finally(() => { this.deciding = false; });
   }
+  /**
+   * Arbitrum face un bloc la 250 ms. Daca numarul blocului sta pe loc sau scade la trei citiri la rand, serverul a ramas probabil in urma:
+   * intrebam altul si il credem pe cel mai nou. Zece citiri la rand sub numarul retinut inseamna ca numarul retinut era gresit.
+   */
+  private async newest(calls: Parameters<Multicall["read"]>[0]) {
+    let r = await this.multicall.read(calls); const last = this.lastBlock; if (r.blockNumber === null || last === null || r.blockNumber > last) { this.standing = 0; return r; }
+    if (++this.standing % 3 === 0 && this.provider.endpoints.length > 1) {
+      const other = await this.multicall.read(calls, "latest", r.host).catch(() => null);
+      if (other && (other.blockNumber ?? 0) > r.blockNumber!) { this.provider.setAside(r.host, `a rămas la blocul ${r.blockNumber}`); r = other; }
+    }
+    return r.blockNumber! >= last || this.standing >= 10 ? r : null;
+  }
+  private standing = 0;
   private gapKey(e: RouteEstimate) { return e.route.legs.map((l) => l.pool.id).sort().join(); }
 
   /** Trasee diferite pot folosi aceeasi diferenta de pret, deci se alege unul singur: cel cu profitul net cel mai mare. */
@@ -315,7 +334,8 @@ export class Engine {
   // ---------- sanatate si mostre ----------
   private down = new Set<string>();
   private async health() {
-    const [db, redis] = await Promise.all([this.db.ping(), this.cache.ping()]), scan = Date.now() - this.lastScanAt < 30_000 || Date.now() - this.startedAt < 60_000, rpc = this.provider.status().some((e) => e.ok);
+    const [db, redis] = await Promise.all([this.db.ping(), this.cache.ping()]); if (db && !this.restored) await this.restore().catch((e) => logger.warn(`baza de date: ${errorText(e)}`));
+    const scan = Date.now() - this.lastScanAt < 30_000 || Date.now() - this.startedAt < 60_000, rpc = this.provider.status().some((e) => e.ok);
     for (const [name, ok] of Object.entries({ PostgreSQL: db, Redis: redis, Scanner: scan, RPC: rpc })) {
       this.metrics.set("zyp_service_up", "1 = serviciul funcționează", ok ? 1 : 0, { service: name });
       if (!ok && !this.down.has(name)) { this.down.add(name); this.bus.notify("SERVICE_DOWN", "critical", `${name} nu răspunde`); }
@@ -342,23 +362,28 @@ export class Engine {
       const looser = looserThan(next, this.settings);
       if (looser.length) throw new Error(`În modul LIVE limitele pot fi doar înăsprite: ${looser.join(", ")}`);
     }
-    this.settings = next; this.analyzer.setHorizon(next.executionLatencyMs);
+    this.settings = next; this.analyzer.setHorizon(next.executionLatencyMs); this.forget(); if (!this.restored) this.changed = true;
     if (this.db.ok) { await this.db.putSetting("settings", next, actor); await this.db.security(actor, "settings.update", true, patch); }
     return next;
   }
   /** Orice oprire, de urgenta sau automata, inchide si modul LIVE (vezi breaker.onChange). Dupa resume, LIVE se activeaza din nou cu toata lista. */
-  emergencyStop(actor: string) { this.breaker.stop(actor); if (this.db.ok) void this.db.security(actor, "emergency.stop", true); }
-  resume(actor: string) { this.breaker.reset(actor); if (this.db.ok) void this.db.security(actor, "emergency.resume", true); }
+  emergencyStop(actor: string) { this.activation++; this.breaker.stop(actor); this.forget(); if (this.db.ok) void this.db.security(actor, "emergency.stop", true); }
+  resume(actor: string) { this.breaker.reset(actor); this.forget(); if (this.db.ok) void this.db.security(actor, "emergency.resume", true); }
+
+  /** Lista pentru dashboard: oricine o poate cere, deci nu citeste reteaua mai des de o data la zece secunde. Orice actiune a administratorului o reimprospateaza. */
+  private listed: { at: number; items: Promise<GateItem[]> } | null = null;
+  private forget() { this.listed = null; }
+  currentChecklist(): Promise<GateItem[]> { if (!this.listed || Date.now() - this.listed.at > 10_000) { const items = this.checklist(); items.catch(() => this.forget()); this.listed = { at: Date.now(), items }; } return this.listed.items; }
 
   async checklist(): Promise<GateItem[]> {
     const w = this.executor.wallet, wallet = w ? { address: w.address, balanceWei: await this.provider.getBalance(w.address).catch(() => 0n) } : null;
-    return liveChecklist({ env: this.env, net: this.net, settings: this.settings, contract: await this.executor.refreshContract().catch(() => null), wallet, addressChecks: this.addressChecks, lastSimulation: this.lastSimulation, localCopy: await Executor.isLocalFork(this.provider), observations: this.analyzer.observations, databaseOk: this.db.ok, cacheOk: this.cache.ok, blocked: this.breaker.blocked ? this.breaker.reason : null });
+    return liveChecklist({ env: this.env, net: this.net, settings: this.settings, contract: await this.executor.refreshContract().catch(() => null), wallet, addressChecks: this.addressChecks, lastSimulation: this.lastSimulation, localCopy: this.practice || (await Executor.isLocalFork(this.provider)), observations: this.analyzer.observations, databaseOk: this.db.ok && this.restored, cacheOk: this.cache.ok, blocked: this.breaker.blocked ? this.breaker.reason : null });
   }
 
   /** Simularea finala: cererea reala, prin contractul publicat, de la portofelul botului. Lipsa profitului este un raspuns bun: inseamna ca restul drumului functioneaza. */
   async finalSimulation() {
     const c = await this.executor.refreshContract(), w = this.executor.wallet as Wallet | null, tried: string[] = [];
-    const done = (ok: boolean, detail: string) => (this.lastSimulation = { ok, at: Date.now(), detail });
+    const done = (ok: boolean, detail: string) => { this.forget(); return (this.lastSimulation = { ok, at: Date.now(), detail }); };
     if (!c?.codeMatches || !w || !c.adapters.uniswap || !c.adapters.camelot) return done(false, "contractul sau portofelul nu este configurat");
     if (!this.estimates.length) return done(false, "piața nu a fost citită încă");
     // numai trasee prin care am avea voie sa executam; daca unul nu merge din motive de piata, il incercam pe urmatorul
@@ -372,14 +397,17 @@ export class Engine {
     }
     return done(false, tried[0] ?? "niciun traseu cu lichiditate destulă");
   }
+  /** Fiecare oprire creste numarul: o activare inceputa inainte de ea nu mai are voie sa se termine. */
+  private activation = 0;
   async activateLive(phrase: string, actor: string): Promise<GateItem[]> {
-    await this.finalSimulation();
+    const started = ++this.activation; await this.finalSimulation();
     const items = await this.checklist(), confirmed = phrase === CONFIRMATION_PHRASE, failed = () => items.filter((i) => !i.ok);
     if (this.db.ok) await this.db.security(actor, "live.activate", !failed().length && confirmed, { picate: failed().map((b) => b.id), confirmed });
-    if (this.breaker.blocked) Object.assign(items.find((i) => i.id === "breaker")!, { ok: false, detail: this.breaker.reason ?? "oprit" }); // oprirea apasata cat rulau verificarile castiga
+    if (this.breaker.blocked || started !== this.activation) Object.assign(items.find((i) => i.id === "breaker")!, { ok: false, detail: this.breaker.reason ?? "oprită cât rulau verificările" }); // oprirea apasata intre timp castiga
+    this.forget();
     const bad = failed();
     if (bad.length || !confirmed) { this.bus.notify("SECURITY_ALERT", "warning", `Activarea LIVE a fost refuzată: ${confirmed ? bad.map((b) => b.label).join("; ") : "fraza de confirmare greșită"}`); return items; }
-    this.executor.mode = "LIVE"; this.bus.notify("SECURITY_ALERT", "critical", "Modul LIVE a fost activat din dashboard"); return items;
+    this.executor.mode = "LIVE"; void this.executor.prepare().catch((e) => logger.warn(errorText(e))); this.bus.notify("SECURITY_ALERT", "critical", "Modul LIVE a fost activat din dashboard"); return items;
   }
-  deactivateLive(actor: string) { this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continuă în simulare"); }
+  deactivateLive(actor: string) { this.activation++; this.forget(); this.executor.mode = this.env.EXECUTION_MODE === "TEST" ? "TEST" : "SIMULATION"; if (this.db.ok) void this.db.security(actor, "live.deactivate", true); this.bus.notify("BOT_STOPPED", "info", "Modul LIVE a fost oprit; botul continuă în simulare"); }
 }

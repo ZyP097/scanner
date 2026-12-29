@@ -37,7 +37,7 @@ export async function startChain(script: string, port: number, ms = 120_000): Pr
 /** Baza de date goala, ca la prima pornire. */
 export async function emptyDatabase(url: string) { const c = new pg.Client({ connectionString: url }); await c.connect(); await c.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public"); await c.end(); }
 
-export const erc20 = (address: string, by: any) => new Contract(address, ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)", "function deposit() payable"], by) as any;
+export const erc20 = (address: string, by: any) => new Contract(address, ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)", "function deposit() payable", "function transfer(address,uint256) returns (bool)"], by) as any;
 
 /** Un trader vinde tokenIn in fondul Camelot V3 si muta pretul. Pe reteaua locala isi face singur tokenii de proba; pe copie ii are deja. */
 export async function trade(chain: Chain, trader: any, tokenIn: string, tokenOut: string, amount: bigint, mint = true) {

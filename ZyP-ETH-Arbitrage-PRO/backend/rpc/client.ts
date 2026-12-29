@@ -5,7 +5,7 @@ export interface EndpointStatus { host: string; ok: boolean; latencyMs: number |
 interface Endpoint extends EndpointStatus { url: string; wrongNetwork: boolean; check?: Promise<void> }
 
 /** Erori care tin de cerere, nu de server: nu are rost sa o repetam in alta parte. */
-const FINAL = /revert|out of gas|insufficient funds|nonce too|already known|underpriced|invalid opcode|intrinsic gas/i;
+const FINAL = /revert|out of gas|insufficient funds|nonce too|already known|underpriced|invalid opcode|intrinsic gas|max fee per gas|fee cap|block base fee|exceeds block gas limit/i;
 
 /**
  * Furnizor ethers.js peste mai multe servere RPC. Fiecare cerere pleaca la cel mai bun server; daca acesta nu raspunde,
@@ -43,6 +43,9 @@ export class FailoverProvider extends JsonRpcApiProvider {
     if (Number(j.result) !== this.chainId) { e.wrongNetwork = true; throw new Error(`este pe altă rețea (chainId ${Number(j.result)}), nu îl folosesc`); }
   }
 
+  /** Mesajul erorii, fara adresa completa: ea poate contine cheia furnizorului. */
+  private readable(e: Endpoint, err: unknown) { return errorText(err).split(e.url).join(e.host); }
+
   private async post(e: Endpoint, payload: JsonRpcPayload): Promise<JsonRpcResult | JsonRpcError> {
     await (e.check ??= this.verify(e).catch((x) => { e.check = undefined; throw x; }));
     const t = performance.now();
@@ -59,23 +62,43 @@ export class FailoverProvider extends JsonRpcApiProvider {
   }
 
   override async _send(payload: JsonRpcPayload | JsonRpcPayload[]): Promise<(JsonRpcResult | JsonRpcError)[]> {
-    return Promise.all((Array.isArray(payload) ? payload : [payload]).map((p) => this.deliver(p)));
+    return Promise.all((Array.isArray(payload) ? payload : [payload]).map(async (p) => (await this.deliver(p)).answer));
   }
 
-  private async deliver(payload: JsonRpcPayload): Promise<JsonRpcResult | JsonRpcError> {
+  private request(method: string, params: unknown[]): JsonRpcPayload { return { id: ++this.asked, jsonrpc: "2.0", method, params: params as any[] }; }
+  private asked = 1_000_000;
+
+  /** Ca send(), dar spune si ce server a raspuns; avoid = serverul pe care vrem sa-l ocolim. */
+  async ask(method: string, params: unknown[], avoid?: string): Promise<{ result: any; host: string }> {
+    const payload = this.request(method, params), { answer, host } = await this.deliver(payload, avoid);
+    if ("error" in answer && answer.error) throw this.getRpcError(payload, answer);
+    return { result: (answer as JsonRpcResult).result, host };
+  }
+
+  /** Intreaba toate serverele si ia primul raspuns care nu este gol: cel mai rapid server poate sa nu aiba inca ultimul bloc. */
+  async askAll(method: string, params: unknown[]): Promise<any> {
+    const each = this.endpoints.filter((e) => !e.wrongNetwork).map(async (e) => { const j = (await this.post(e, this.request(method, params))) as JsonRpcResult & JsonRpcError; if (j.error || j.result === null || j.result === undefined) throw new Error("gol"); return j.result; });
+    return Promise.any(each).catch(() => null);
+  }
+
+  /** Un server care raspunde, dar a ramas la un bloc vechi: il lasam deoparte un minut. */
+  setAside(host: string, why: string) { const e = this.endpoints.find((x) => x.host === host); if (e) { e.lastError = why; e.cooldownUntil = Date.now() + 60_000; this.onError?.(host, why); } }
+
+  private async deliver(payload: JsonRpcPayload, avoid?: string): Promise<{ answer: JsonRpcResult | JsonRpcError; host: string }> {
     let last = "niciun server";
     // o tranzactie semnata poate fi retrimisa fara risc: are acelasi nonce, deci reteaua o accepta o singura data
     for (let round = 0; round < 2; round++) {
       for (const e of this.ranked()) {
-        try { return await this.post(e, payload); } catch (err) {
-          last = errorText(err); e.failures++; e.lastError = last;
+        if (e.host === avoid) continue;
+        try { return { answer: await this.post(e, payload), host: e.host }; } catch (err) {
+          last = this.readable(e, err); e.failures++; e.lastError = last;
           e.cooldownUntil = Date.now() + Math.min(60_000, 500 * 2 ** e.failures);
           this.onError?.(e.host, last);
         }
       }
       await sleep(250);
     }
-    return { id: payload.id, error: { code: -32000, message: `Toate serverele RPC au eșuat: ${last}` } };
+    return { answer: { id: payload.id, error: { code: -32000, message: `Toate serverele RPC au eșuat: ${last}` } }, host: "" };
   }
 
   /** eth_call cu cod imprumutat (state override), pe un bloc ales. */

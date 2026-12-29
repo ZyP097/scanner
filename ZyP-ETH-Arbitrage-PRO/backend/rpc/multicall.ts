@@ -1,4 +1,5 @@
-import { Interface, type JsonRpcApiProvider } from "ethers";
+import { Interface } from "ethers";
+import type { FailoverProvider } from "./client.js";
 
 const abi = new Interface(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])"]);
 const ARB_SYS = "0x0000000000000000000000000000000000000064", ARB_BLOCK = "0xa3b1b31d"; // pe Arbitrum block.number este al Ethereum; numarul real vine de la ArbSys
@@ -6,16 +7,16 @@ export interface Call { target: string; data: string }
 
 /** Multe citiri intr-o singura cerere, deci toate din acelasi bloc. */
 export class Multicall {
-  constructor(private readonly provider: JsonRpcApiProvider, private readonly address: string, private readonly arbSys = true) {}
+  constructor(private readonly provider: FailoverProvider, private readonly address: string, private readonly arbSys = true) {}
 
-  async read(calls: Call[], block: string | number = "latest"): Promise<{ blockNumber: number | null; results: (string | null)[] }> {
+  async read(calls: Call[], block: string | number = "latest", avoid?: string): Promise<{ blockNumber: number | null; results: (string | null)[]; host: string }> {
     const all = this.arbSys ? [{ target: ARB_SYS, data: ARB_BLOCK }, ...calls] : calls;
     const data = abi.encodeFunctionData("aggregate3", [all.map((c) => ({ target: c.target, allowFailure: true, callData: c.data }))]);
-    const raw = await this.provider.send("eth_call", [{ to: this.address, data }, typeof block === "number" ? "0x" + block.toString(16) : block]);
+    const { result: raw, host } = await this.provider.ask("eth_call", [{ to: this.address, data }, typeof block === "number" ? "0x" + block.toString(16) : block], avoid);
     const out = (abi.decodeFunctionResult("aggregate3", raw)[0] as { success: boolean; returnData: string }[]).map((r) => (r.success && r.returnData.length > 2 ? r.returnData : null));
-    if (!this.arbSys) return { blockNumber: null, results: out };
+    if (!this.arbSys) return { blockNumber: null, results: out, host };
     const first = out.shift();
-    return { blockNumber: first ? Number(BigInt(first)) : null, results: out };
+    return { blockNumber: first ? Number(BigInt(first)) : null, results: out, host };
   }
 
   /** Imparte listele lungi; fiecare parte poate fi din alt bloc, deci doar pentru date care se schimba rar. */

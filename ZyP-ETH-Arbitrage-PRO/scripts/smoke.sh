@@ -14,7 +14,7 @@ C POST /api/emergency-stop | grep -q '"emergencyStop":true' && C POST /api/resum
 G=""; for i in $(seq 20); do G=$(docker compose exec -T backend node -e 'fetch("http://127.0.0.1:4000/api/live/checklist").then((r) => r.json()).then((x) => console.log(x.items.filter((i) => i.ok).map((i) => i.id).join(" ")))' | tr -d '\r'); [[ " $G " == *" addresses "* ]] && break; sleep 3; done
 MISSING=""; for id in network tests addresses services breaker; do [[ " $G " == *" $id "* ]] || MISSING="$MISSING $id"; done
 [ -z "$MISSING" ] && ok "in lista LIVE trec verificarile care nu tin de contract, portofel si audit: $G" || fail "in lista LIVE nu trec:$MISSING"
-R=$(curl -s -X POST -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"phrase":"ACTIVEZ LIVE PE ARBITRUM ONE"}' "$URL/api/live/activate"); echo "$R" | grep -q '"mode":"SIMULATION"' && ok "LIVE este refuzat fara audit si fara contract" || fail "LIVE nu a fost refuzat: $R"
+R=$(curl -s -X POST -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"phrase":"proba, fara fraza de confirmare"}' "$URL/api/live/activate"); echo "$R" | grep -q '"items"' && ! echo "$R" | grep -q '"mode":"LIVE"' && ok "LIVE este refuzat fara fraza de confirmare" || fail "LIVE nu a fost refuzat: $R"
 if [ -n "$(docker compose --profile monitorizare ps -q prometheus 2>/dev/null)" ]; then
   P=""; for i in $(seq 30); do P=$(docker compose exec -T proxy wget -qO- 'http://prometheus:9090/api/v1/query?query=zyp_scans_total' 2>/dev/null || true); echo "$P" | grep -q '"value"' && break; sleep 3; done
   echo "$P" | grep -q '"value"' && ok "Prometheus citeste metricile motorului" || fail "Prometheus nu citeste motorul: $P"

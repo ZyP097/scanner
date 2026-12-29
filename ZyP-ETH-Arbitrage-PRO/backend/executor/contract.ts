@@ -1,6 +1,7 @@
-import { getAddress, getBytes, hexlify, id, Interface, type JsonRpcApiProvider, keccak256, ZeroAddress } from "ethers";
+import { getAddress, getBytes, hexlify, id, Interface, keccak256, ZeroAddress } from "ethers";
 import { loadArtifact, type NetworkConfig } from "../config/network.js";
-import { Multicall } from "../rpc/multicall.js";
+import type { FailoverProvider } from "../rpc/client.js";
+import { addressAt, Multicall } from "../rpc/multicall.js";
 
 /** Codul fara valorile fixate la deployment, ca sa poata fi comparat cu ce am compilat noi. */
 function masked(code: string, refs: Record<string, { start: number; length: number }[]> = {}): string {
@@ -22,7 +23,7 @@ export class ArbitrageContract {
   /** Contractul nu are proxy si nici selfdestruct: codul verificat o data ramane acelasi. */
   private verifiedCode: string | null = null;
 
-  constructor(readonly address: string, private readonly provider: JsonRpcApiProvider, private readonly net: NetworkConfig) {
+  constructor(readonly address: string, private readonly provider: FailoverProvider, private readonly net: NetworkConfig) {
     this.address = getAddress(address); this.multicall = new Multicall(provider, net.multicall3);
   }
 
@@ -30,6 +31,9 @@ export class ArbitrageContract {
     const { results } = await this.multicall.read(calls.map((c) => ({ target: c.target, data: abi.encodeFunctionData(c.name, c.args ?? []) })));
     return calls.map((c, i) => { const raw = results[i]; if (raw === null) throw new Error(`${c.target} nu răspunde la ${c.name}()`); return abi.decodeFunctionResult(c.name, raw); });
   }
+
+  /** Unde pleaca profitul acum. Se citeste inaintea fiecarei trimiteri: administratorul contractului il poate schimba oricand. */
+  async recipient(): Promise<string | null> { return addressAt(await this.provider.send("eth_call", [{ to: this.address, data: this.abi.encodeFunctionData("profitRecipient", []) }, "latest"])); }
 
   async state(executor?: string): Promise<ContractState> {
     const s: ContractState = { address: this.address, hasCode: !!this.verifiedCode, codeMatches: !!this.verifiedCode, codehash: this.verifiedCode, paused: null, executorAuthorized: null, adapters: { uniswap: null, camelot: null }, limits: {}, maxSlippageBps: null, profitRecipient: null, tokensApproved: [], pool: null };

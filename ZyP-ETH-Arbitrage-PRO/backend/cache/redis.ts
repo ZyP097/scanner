@@ -7,7 +7,7 @@ export class Cache {
   ok = false;
 
   constructor(url: string) {
-    this.client = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false, retryStrategy: (n) => Math.min(10_000, 250 * 2 ** n) });
+    this.client = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false, connectTimeout: 5_000, commandTimeout: 2_000, /* un Redis care tace, cu conexiunea deschisa, inseamna tot "nu" */ retryStrategy: (n) => Math.min(10_000, 250 * 2 ** n) });
     this.client.on("ready", () => { this.ok = true; });
     this.client.on("close", () => { this.ok = false; });
     this.client.on("error", () => { this.ok = false; });
