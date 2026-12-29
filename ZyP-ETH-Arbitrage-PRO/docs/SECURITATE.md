@@ -9,7 +9,7 @@ Stare la 29 decembrie 2026. Acesta este un raport **intern**, scris de cel care 
 | Verificare | Rezultat |
 | --- | --- |
 | Teste ale contractelor | 88 trecute: 62 unitare, 4 cu fondurile originale, 4 de reintrare, 11 fuzz și invarianți, 7 pe o copie a rețelei Arbitrum |
-| Teste ale motorului | 70 trecute: 58 de logică, 12 cap-coadă cu tranzacții pe o rețea locală |
+| Teste ale motorului | 72 trecute: 58 de logică, 14 cap-coadă cu tranzacții pe o rețea locală |
 | Acoperirea contractelor | 91% din linii în total, 94% în contractul principal |
 | Analiză statică (Slither 0.11.6) | 20 de constatări, toate analizate, niciuna deschisă |
 | Dependințe care ajung pe server | Nicio vulnerabilitate cunoscută (`npm audit`) |
@@ -72,6 +72,7 @@ Cele 20 de constatări sunt în [`security/slither.db.json`](../security/slither
 | Termenul tranzacției era calculat după ceasul serverului | Se folosește ora blocului |
 | Fonduri aproape goale ocupau clasamentul și învățau analizatorul greșit | Ordonare după folosul în dolari și prag pentru datele de învățare |
 | Dintre mai multe trasee bune pentru aceeași diferență nu se alegea cel mai bun | Se compară toate și se execută unul singur |
+| Pe server, dashboardul nu putea deschide conexiunea în timp real: adresa lui nu era pe lista permisă | Pagina servită de la aceeași adresă cu motorul este acceptată, celelalte sunt refuzate; test pentru ambele |
 
 ## Riscuri care rămân
 

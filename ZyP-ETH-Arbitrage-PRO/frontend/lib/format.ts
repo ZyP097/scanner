@@ -22,7 +22,6 @@ export const time = (t: number) => new Date(t).toLocaleTimeString("ro-RO", { hou
 export const stamp = (t: number) => new Date(t).toLocaleString("ro-RO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 export const ago = (t: number, now = Date.now()) => { const s = Math.max(0, Math.round((now - t) / 1000)); return s < 5 ? "acum" : s < 60 ? `acum ${s} s` : s < 3600 ? `acum ${Math.round(s / 60)} min` : s < 172_800 ? `acum ${Math.round(s / 3600)} h` : `acum ${Math.round(s / 86_400)} zile`; };
 export const span = (ms: number | null | undefined) => (ms === null || ms === undefined ? "necunoscut" : ms < 1_000 ? `${Math.round(ms)} ms` : ms < 120_000 ? `${nf(0, 1).format(ms / 1000)} s` : ms < 7_200_000 ? `${Math.round(ms / 60_000)} min` : `${nf(0, 1).format(ms / 3_600_000)} h`);
-export const short = (h: string) => `${h.slice(0, 8)}…${h.slice(-6)}`;
 export const DEX: Record<string, string> = { UNISWAP_V3: "Uniswap V3", CAMELOT_V2: "Camelot V2", CAMELOT_V3: "Camelot V3", CAMELOT_V4: "Camelot V4" };
 export const STRATEGY: Record<string, string> = { DIRECT: "Directă", REVERSE: "Inversă", TRIANGULAR: "Triunghiulară", MULTI_HOP: "Cu mai multe schimburi", MULTI_POOL: "Între fonduri ale aceluiași DEX" };
 export const MODE: Record<string, string> = { SIMULATION: "Simulare", TEST: "Test pe rețea locală", LIVE: "Live" };

@@ -11,6 +11,7 @@ import { log } from "../shared/logger.js";
 import { errorText } from "../shared/util.js";
 import { opportunityRow, opportunityView, overview, transactionRow } from "./views.js";
 
+const sameHost = (origin: string, host: string | undefined) => { try { return new URL(origin).host === host; } catch { return false; } };
 const logger = log("api"), digest = (v: string) => createHash("sha256").update(v).digest();
 
 /** Citirea este libera; orice actiune cere tokenul de administrator. Cheia portofelului nu este expusa nicaieri. */
@@ -60,7 +61,8 @@ export async function createServer(e: Engine, alerts: Alerts): Promise<FastifyIn
   // starea completa la fiecare 2 secunde, numai cat timp se uita cineva
   const clients = new Set<any>();
   app.get("/ws", { websocket: true }, (socket, r) => {
-    const origin = r.headers.origin; if (origin && !e.env.CORS_ORIGINS.includes(origin)) { socket.close(1008, "origine nepermisă"); return; }
+    // acceptam paginile din lista si pe cele servite de la aceeasi adresa cu motorul (dashboardul din spatele aceluiasi proxy)
+    const origin = r.headers.origin; if (origin && !e.env.CORS_ORIGINS.includes(origin) && !sameHost(origin, r.headers.host)) { socket.close(1008, "origine nepermisă"); return; }
     if (clients.size >= 50) { socket.close(1013, "prea multe conexiuni"); return; }
     clients.add(socket); socket.on("close", () => clients.delete(socket)); socket.on("error", () => clients.delete(socket)); socket.send(frame());
   });
