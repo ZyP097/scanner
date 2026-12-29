@@ -134,6 +134,7 @@ jobs:
       DATABASE_URL: postgres://zyp:zyp@127.0.0.1:5432/zyp
       REDIS_URL: redis://127.0.0.1:6379
       RUN_FOR_SECONDS: "240"
+      WS_RPC_URL: wss://arbitrum-one-rpc.publicnode.com # blocurile noi vin prin WebSocket; daca nu merge, scanarea continua la intervalul ei
       SNAPSHOT_DIR: ${{ github.workspace }}/snapshot
     steps:
       - uses: actions/checkout@v4
