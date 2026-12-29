@@ -45,7 +45,7 @@ async function uniswapList(){
 }
 async function watch(key,more,known=[]){
   const G=createEngine(key),C=G.chain,s=db.chains[key]??={};
-  for(const k of ["looks","changes","plus","held","sum","all","min"])s[k]??=0;s.best??=null;s.lastErr=null;
+  for(const k of ["looks","changes","plus","held","sum","all","min","won","wonMs","wonTip","wonNet"])s[k]??=0;s.best??=null;s.lastErr=null;
   const open=new Map(),tracks=[];let started=0,fails=0;
   while(Date.now()<end){
     const t=Date.now();
@@ -68,7 +68,10 @@ async function watch(key,more,known=[]){
           const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
           open.set(k,pools);if(dup)continue;
           s.plus++;s.all+=eth(c.net);const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
-          tracks.push(G.track(c,r.at).then(v=>{f.ms=v.ms;f.after=v.after===null?null:eth(v.after);if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}}).catch(()=>{}));
+          tracks.push(G.track(c,r.at).then(async v=>{f.ms=v.ms;f.after=v.after===null?null:eth(v.after);if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}
+            await wait(3000);const w=await G.winner(c,r.n);if(!w)return; // cine a luat-o si cat a platit
+            f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;s.wonTip+=w.tip;s.wonNet+=f.net}
+          }).catch(e=>{s.lastErr=e.message.slice(0,120)}));
         }
       }
     }catch(e){fails++;s.lastErr=e.message.slice(0,120);if(fails%5===1)log(C.name,G.url&&host(G.url),e.message.slice(0,200));if(!G.markets)G.url=null;await wait(1000)}

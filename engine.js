@@ -449,6 +449,21 @@ export function createEngine(chainKey){
     }
     return res;
   };
+  // Cine a luat ocazia vazuta la blocul n: prima tranzactie care a trecut prin cel putin doua dintre fondurile traseului.
+  // tip = cat a platit peste gasul obisnuit ca sa fie pusa inainte
+  G.winner=async(c,n)=>{
+    if(G.tag==="pending"||!n)return null;
+    const h=x=>"0x"+x.toString(16),span=Math.ceil(3000/C.block),head=Math.max(G.head,Number(await rpc("eth_blockNumber",[],true)));if(head<=n)return null;
+    const logs=await rpc("eth_getLogs",[{fromBlock:h(n+1),toBlock:h(Math.min(head,n+span)),address:[...new Set(c.legs.map(l=>"0x"+l.p.a))]}],true),txs=new Map();
+    for(const g of logs){
+      const l=c.legs.find(({p})=>g.address.toLowerCase()==="0x"+p.a&&(p.t!=="v4"||g.topics[1]==="0x"+p.id));if(!l)continue;
+      const t=txs.get(g.transactionHash)||{h:g.transactionHash,n:Number(g.blockNumber),i:Number(g.transactionIndex),pools:new Set()};t.pools.add(l.p);txs.set(t.h,t);
+    }
+    const all=[...txs.values()].sort((a,b)=>a.n-b.n||a.i-b.i),w=all.find(t=>t.pools.size>1);
+    if(!w)return{bot:false,trades:all.length,ms:all[0]?(all[0].n-n)*C.block:null};
+    const [rc,b]=await Promise.all([rpc("eth_getTransactionReceipt",[w.h],true),rpc("eth_getBlockByNumber",[h(w.n),false],true)]);
+    return{bot:true,ms:(w.n-n)*C.block,tip:Number((BigInt(rc.effectiveGasPrice)-BigInt(b.baseFeePerGas||0))*BigInt(rc.gasUsed))/1e18,pos:w.i,tx:w.h};
+  };
   // test: dus-intors prin acelasi fond, pe fiecare tip de DEX; trebuie sa ramana suma minus doua taxe
   G.selftest=async()=>{
     const out={};
