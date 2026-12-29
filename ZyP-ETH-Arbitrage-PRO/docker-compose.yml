@@ -40,7 +40,7 @@ services:
       API_PORT: "4000"
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
     networks: [intern, extern]
-    stop_grace_period: 90s # lasa o tranzactie trimisa sa isi primeasca rezultatul
+    stop_grace_period: 90s # motorul asteapta rezultatul unei tranzactii trimise inainte sa se opreasca
   frontend:
     <<: *sigur
     build: { context: ., dockerfile: infrastructure/docker/frontend.Dockerfile }
@@ -53,7 +53,7 @@ services:
     environment: { SITE_ADDRESS: "${SITE_ADDRESS:-:8080}" }
     ports: ["${DASHBOARD_BIND:-127.0.0.1:8080}:8080"]
     volumes: [./infrastructure/docker/caddy:/etc/caddy:ro, caddy:/data]
-    depends_on: { backend: { condition: service_healthy }, frontend: { condition: service_healthy } }
+    depends_on: { backend: { condition: service_started }, frontend: { condition: service_healthy } } # dashboardul se vede si cand motorul are o problema
     networks: [intern, extern]
   backup:
     image: postgres:17-alpine
