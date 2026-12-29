@@ -12,7 +12,6 @@ export class GasEngine {
   private at = 0;
   /** Ora ultimului bloc citit; termenul limita al tranzactiilor se socoteste dupa ora retelei, nu doar dupa a noastra. */
   blockTime = 0;
-  private samples: { at: number; wei: bigint }[] = [];
 
   constructor(private readonly provider: FailoverProvider) {}
 
@@ -21,12 +20,10 @@ export class GasEngine {
       // Arbitrum nu foloseste bacsisuri: se plateste exact baseFeePerGas al blocului
       const block = await this.provider.send("eth_getBlockByNumber", ["latest", false]);
       this.price = BigInt(block.baseFeePerGas ?? (await this.provider.send("eth_gasPrice", []))); this.blockTime = Number(block.timestamp); this.at = Date.now();
-      this.samples.push({ at: this.at, wei: this.price }); if (this.samples.length > 600) this.samples.shift();
     }
     return this.price;
   }
   get lastPriceWei() { return this.price; }
-  history() { return this.samples.map((s) => ({ at: s.at, gwei: Number(s.wei) / 1e9 })); }
 
   /** Gasul pentru date, in unitati L2. Zero pe un fork local, unde componenta L1 nu exista. */
   async l1Units(to: string, data: string): Promise<bigint> {

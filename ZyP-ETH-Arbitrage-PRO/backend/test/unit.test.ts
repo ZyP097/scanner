@@ -161,7 +161,8 @@ describe("Configurare si LIVE", () => {
   it("tokenul de administrator scurt este refuzat", () => assert.throws(() => loadEnv({ ADMIN_TOKEN: "scurt" }), /32/));
   it("lista de verificari este plina de refuzuri cat timp nimic nu este pregatit", () => {
     const items = liveChecklist({ env: loadEnv({}), net: loadNetwork("arbitrum", ""), settings: defaultSettings(), contract: null, wallet: null, addressChecks: null, lastSimulation: null, databaseOk: true, cacheOk: true, blocked: null });
-    assert.deepEqual(items.filter((i) => i.ok).map((i) => i.id).sort(), ["breaker", "services"]); for (const id of ["audit", "deployment", "wallet", "limits", "simulation", "addresses"]) assert.ok(items.some((i) => i.id === id && !i.ok), id);
+    // raportul testelor este in proiect, pentru codul compilat acum; restul nu poate trece fara contract, portofel si audit
+    assert.deepEqual(items.filter((i) => i.ok && i.id !== "tests").map((i) => i.id).sort(), ["breaker", "services"]); for (const id of ["audit", "deployment", "wallet", "limits", "simulation", "addresses"]) assert.ok(items.some((i) => i.id === id && !i.ok), id);
   });
 });
 

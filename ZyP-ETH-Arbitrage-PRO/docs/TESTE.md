@@ -1,6 +1,6 @@
 # Testele
 
-158 de teste automate, plus verificări ale serverului complet. Rulează la fiecare schimbare a codului, în GitHub Actions (fluxul **ZyP PRO**).
+160 de teste automate, plus verificări ale serverului complet. Rulează la fiecare schimbare a codului, în GitHub Actions (fluxul **ZyP PRO**).
 
 | Suită | Teste | Ce folosește |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | `test/security/` | 15 | Un token care atacă din interior, fuzz cu 1.000 de rulări, 5 invarianți |
 | `test/fork/` | 7 | O copie a rețelei Arbitrum One, cu starea de acum |
 | `backend/test/unit.test.ts` | 58 | Logica motorului, servere RPC false, Telegram fals |
-| `backend/test/integration.test.ts` | 12 | Motorul întreg pe o rețea locală, cu PostgreSQL și Redis adevărate |
+| `backend/test/integration.test.ts` | 14 | Motorul întreg pe o rețea locală, cu PostgreSQL și Redis adevărate |
 
 În plus, `backend/test/fork/` rulează motorul întreg în **modul TEST**, pe o copie a rețelei Arbitrum, iar `scripts/smoke.sh` verifică serverul pornit cu Docker, inclusiv refacerea dintr-o copie de siguranță.
 

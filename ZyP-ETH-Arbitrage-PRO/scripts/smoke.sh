@@ -5,6 +5,8 @@ URL=${1:-http://127.0.0.1:8080}; ok() { echo "OK  $1"; }; fail() { echo "RAU $1"
 curl -fsS "$URL/" | grep -q "ZyP" && ok "dashboardul se incarca" || fail "dashboardul nu se incarca"
 for i in $(seq 40); do curl -fsS "$URL/health" 2>/dev/null | grep -q '"ok":true' && break; sleep 3; done
 H=$(curl -fsS "$URL/health") && echo "$H" | grep -q '"database":true' && echo "$H" | grep -q '"redis":true' && ok "motorul citeste piata, cu PostgreSQL si Redis: $H" || fail "motorul nu este sanatos: $H"
+W=$(docker compose exec -T backend node -e 'const W = require("ws"), w = new W("ws://proxy:8080/ws", { headers: { Host: "proxy:8080", Origin: "http://proxy:8080" } }); const t = setTimeout(() => { console.log("fara raspuns"); process.exit(0); }, 15000); w.on("message", (m) => { clearTimeout(t); console.log(JSON.parse(m).type); process.exit(0); }); w.on("close", (c) => { console.log("inchis " + c); process.exit(0); }); w.on("error", (e) => { console.log(e.message); process.exit(0); });')
+[ "$W" = state ] && ok "dashboardul primeste date in timp real prin WebSocket" || fail "WebSocket: $W"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/metrics")" = 404 ] && ok "metricile nu se vad din afara" || fail "metricile se vad din afara"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/emergency-stop")" = 401 ] && ok "administrarea cere token" || fail "administrarea nu cere token"
 T=$(grep '^ADMIN_TOKEN=' .env | cut -d= -f2); C() { curl -fsS -X "$1" -H "authorization: Bearer $T" "$URL$2"; }

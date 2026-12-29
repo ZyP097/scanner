@@ -76,6 +76,7 @@ export class Engine {
     this.infrastructureUsd = this.infrastructureShare(0);
     if (env.WS_RPC_URL && env.EXECUTION_MODE !== "TEST") this.heads = new HeadStream(env.WS_RPC_URL, () => this.wakeUp());
     this.breaker.onChange = (s) => { if (db.ok) void db.putSetting("breaker", s, "sistem").catch((e) => logger.warn(errorText(e))); };
+    this.bus.on("system", (e) => void cache.publish("events", e)); // alte servicii pot asculta canalul zyp:events
     this.bus.on("opportunity", (o) => { if (!this.recent.includes(o)) { this.recent.unshift(o); this.recent.length = Math.min(this.recent.length, 200); } });
   }
 
@@ -241,11 +242,12 @@ export class Engine {
     const ai = this.analyzer.analyze({ estimate: e, assetUsd: usd, netProfitUsd: costs.netProfitUsd, amountText, triedSizes: sizes.length, anomalies });
     const loanUsd = toNumber(amount, asset.decimals) * usd;
     const risk = assess({ mode: this.mode, settings: s, route, costs, ai, loanUsd, ageMs: Date.now() - detectedAt, simulation: { ok: sim.ok, reason: sim.reason }, deviationsBps: route.legs.map((l) => this.deviation(l.pool) ?? 0), sequencerUp: this.oracle.sequencerUp, emergencyStop: this.breaker.emergencyStop, breakerOpen: this.breaker.open, today, failedInARow: this.breaker.failedInARow, pending: this.executor.pending, states: this.states });
+    const mev = assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT);
     const o: Opportunity = { id, detectedAt, blockNumber: block, route, strategy: route.strategy, asset, amount, outs: q.outs, costs, risk, ai, status: risk.approved ? "APPROVED" : "REJECTED", mode: this.mode, timeline: [
       { step: "Detectată", at: detectedAt, ok: true, detail: `diferență de ${percent(e.marginBps, 3)} după taxele DEX` },
       { step: "Simulată prin contract", at: Date.now(), ok: sim.ok, detail: sim.ok ? `profit după comisionul Aave: ${human(toNumber(sim.profit, asset.decimals), 6, 0)} ${asset.symbol}` : sim.reason ?? "eșuată" },
       { step: "Verificarea riscului", at: Date.now(), ok: risk.approved, detail: risk.approved ? `aprobată, scor ${risk.score}` : risk.reasons.join("; ") },
-      { step: "Expunere MEV", at: Date.now(), ok: true, detail: `cel mult ${dollars(assessMev(costs, s.minNetProfitUsd, this.env.USE_SEQUENCER_ENDPOINT).exposureUsd)} din profit` },
+      { step: "Expunere MEV", at: Date.now(), ok: true, detail: `cel mult ${dollars(mev.exposureUsd)}; în cel mai rău caz rămân ${dollars(mev.worstCaseProfitUsd)}. Trimitere ${mev.channel}` },
     ] };
     const key = this.gapKey(e), signature = `${o.mode}|${o.status}|${risk.checks.filter((x) => !x.ok).map((x) => x.id).join()}`, before = this.known.get(key);
     const fresh = !before || before.signature !== signature || Math.abs(costs.netProfitUsd - before.netUsd) > 0.25 * Math.abs(before.netUsd) + 0.01;

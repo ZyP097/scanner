@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Contract, JsonRpcProvider, parseEther, parseUnits } from "ethers";
 import pg from "pg";
+import WebSocket from "ws";
 import { createServer } from "../api/server.js";
 import { Cache } from "../cache/redis.js";
 import { loadEnv } from "../config/env.js";
@@ -76,6 +77,17 @@ describe("Motorul cap-coada", { timeout: 240_000 }, () => {
     const auth = { authorization: `Bearer ${ADMIN}` }; assert.equal((await api.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { maxLoanUsd: 1e9 } })).statusCode, 400); assert.equal((await api.inject({ method: "PUT", url: "/api/settings", headers: auth, payload: { minNetProfitUsd: 0.6 } })).statusCode, 200); assert.equal(engine.settings.minNetProfitUsd, 0.6);
     assert.equal((await api.inject({ url: "/api/security-logs", headers: { "x-admin-token": ADMIN } })).statusCode, 200); assert.equal((await api.inject({ url: "/api/security-logs", headers: { "x-admin-token": "gresit" } })).statusCode, 401);
     assert.equal((await api.inject({ url: "/api/security-logs" })).statusCode, 401); const logs = (await api.inject({ url: "/api/security-logs", headers: auth })).json(); assert.ok(logs.some((l: any) => !l.ok && l.action.includes("emergency-stop"))); assert.match((await api.inject({ url: "/metrics" })).body, /zyp_scans_total \d+/);
+  });
+
+  it("WebSocket: dashboardul de la aceeasi adresa primeste starea; o pagina straina este refuzata", async () => {
+    const address = await api.listen({ host: "127.0.0.1", port: 0 }), open = (origin: string) => new WebSocket(address.replace("http", "ws") + "/ws", { origin, headers: { host: "zyp.exemplu.ro" } }), good = open("https://zyp.exemplu.ro");
+    const frame = await new Promise<any>((ok) => good.on("message", (m: Buffer) => ok(JSON.parse(m.toString())))); assert.equal(frame.type, "state"); assert.equal(frame.overview.mode, "TEST"); assert.ok(frame.market.length > 0); good.terminate();
+    const bad = open("https://alt-site.ro"), code = await new Promise((ok) => bad.on("close", ok)); assert.equal(code, 1008);
+  });
+
+  it("evenimentele ajung si la alte servicii, prin Redis", async () => {
+    const sub = cache.client.duplicate(); await sub.connect(); await sub.subscribe("zyp:events"); const got = new Promise<any>((ok) => sub.on("message", (_c, m) => ok(JSON.parse(m))));
+    engine.bus.notify("RPC_ERROR", "warning", "eveniment de proba"); const e = await got; assert.equal(e.type, "RPC_ERROR"); assert.equal(e.message, "eveniment de proba"); sub.disconnect();
   });
 
   it("LIVE este refuzat, chiar cu token si fraza corecta, cat timp lipsesc verificarile", async () => {

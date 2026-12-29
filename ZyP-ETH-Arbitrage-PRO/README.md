@@ -9,7 +9,7 @@ Platformă de arbitraj pe Arbitrum One, cu împrumut flash de la Aave V3 și sch
 | Parte | Stare |
 | --- | --- |
 | Contracte și teste pe o copie a rețelei Arbitrum | Gata, 88 de teste trecute |
-| Scanner, profit, analiză, risc, executor | Gata, 70 de teste trecute |
+| Scanner, profit, analiză, risc, executor | Gata, 72 de teste trecute |
 | ZyP Control Center | Gata |
 | Server: Docker, monitorizare, copii de siguranță | Gata, verificat automat la fiecare schimbare |
 | Audit extern | **Nu s-a făcut** |
