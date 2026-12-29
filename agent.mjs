@@ -95,9 +95,11 @@ async function crawl(key,max=60){
 
 // ---------- procesul principal ----------
 async function parent(){
-  const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),self=!!process.env.SELFTEST,par=Number(process.env.PARALLEL||4);
+  const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),self=!!process.env.SELFTEST,par=Number(process.env.PARALLEL||8);
   let db=read(file,{});if(db.v!==VERSION)db={v:VERSION,since:Date.now(),runs:0,chains:{},finds:[]};
-  const keys=(process.env.NETS?process.env.NETS.split(","):db.pick||["base","arb","op"]).filter(k=>NETS[k]);log("retele:",keys.join(" "));
+  // retelele principale la fiecare rulare, plus doua dintre celelalte, prin rotatie
+  const CORE=["polygon","bsc","base","arb","avax","hyper"],rest=Object.keys(NETS).filter(k=>!CORE.includes(k)),turn=[0,1].map(i=>rest[(db.runs*2+i)%rest.length]);
+  const keys=(process.env.NETS?process.env.NETS.split(","):[...CORE,...turn]).filter(k=>NETS[k]);log("retele:",keys.join(" "));
   const more=await publicServers(),ready=[],jobs=[];let crawling=true;
   const crawler=(async()=>{for(const k of keys){
     const c=db.chains[k]??={};

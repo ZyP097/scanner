@@ -312,8 +312,11 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   };
   // pastreaza doar fondurile care pot face parte dintr-un traseu; asa citirea ramane rapida
   G.prune=()=>{
-    const used=new Set(G.cross.flatMap(p=>[p.x,p.y]));
-    G.markets=G.markets.filter(m=>m.pools.length>1||used.has(m)||C.hubs.includes(m.t));const keep=new Set(G.markets);G.cross=G.cross.filter(p=>keep.has(p.x)&&keep.has(p.y));
+    for(let k=0;k<4;k++){ // un token cu un singur fond nu poate inchide un traseu
+      const deg=new Map(G.markets.map(m=>[m,m.pools.length]));for(const p of G.cross)for(const t of [p.x,p.y])deg.set(t,(deg.get(t)||0)+1);
+      const keep=new Set(G.markets.filter(m=>deg.get(m)>1||C.hubs.includes(m.t)));if(keep.size===G.markets.length)break;
+      G.markets=G.markets.filter(m=>keep.has(m));G.cross=G.cross.filter(p=>keep.has(p.x)&&keep.has(p.y));
+    }
   };
   G.usd=()=>{const m=C.usd&&G.markets?.find(m=>m.t===C.usd);return m?mid(m):G.px};
   // ---------- fonduri gasite dupa adresa, indiferent de DEX ----------
@@ -354,9 +357,13 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     await read(ps,"latest");
     const min=3000/(G.usd()||G.px||1500),nat=await proof(ps.filter(p=>p.x===ETH&&p.X>=min));
     for(const p of nat){p.y.pools.push(p)}
-    const have=new Set((G.markets||[]).map(m=>m.t));G.markets=[...(G.markets||[]),...[...tok.values()].filter(m=>m.pools.length&&!have.has(m.t))];
-    const crs=ps.filter(p=>p.x!==ETH&&p.x.pools?.length&&p.y.pools?.length&&p.X/(mid(p.x)||1/0)>=min);
-    for(const p of await proof(crs))G.cross.push(p);
+    const crs=await proof(ps.filter(p=>{
+      if(p.x===ETH)return false;
+      if(!p.x.pools?.length&&p.y.pools?.length){[p.x,p.y]=[p.y,p.x];p.x0=!p.x0;[p.gx,p.gy]=[p.gy,p.gx];[p.X,p.Y]=[p.Y,p.X];if(p.q)p.q=null} // pornim mereu din tokenul care se poate cumpara cu moneda retelei
+      return p.x.pools?.length&&p.X/(mid(p.x)||1/0)>=min;
+    }));
+    for(const p of crs)G.cross.push(p);
+    const have=new Set((G.markets||[]).map(m=>m.t)),used=new Set(crs.flatMap(p=>[p.x,p.y]));G.markets=[...(G.markets||[]),...[...tok.values()].filter(m=>(m.pools.length||used.has(m))&&!have.has(m.t))];
     return{raw:raw.length,native:nat.length,cross:crs.length};
   };
   async function proof(ps){
@@ -462,9 +469,9 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       for(const b of ps)for(const s of ps)if(b!==s){const t=mul(b.f,s.b);take(m,[{p:b,back:false},{p:s,back:true}],t,score(t,cost(b,s)))}
       if(top)rows.push({m,ps,top});
     }
-    const pairs=new Map();
-    for(const q of G.cross)if(q.X>0&&q.x.live&&q.y.live){
-      const k=q.x.t+q.y.t;if(!pairs.has(k))pairs.set(k,[]);pairs.get(k).push(q);reset();
+    const pairs=new Map(),adj=new Map(),link=(a,b,l)=>{if(!adj.has(a))adj.set(a,new Map());const m=adj.get(a);if(!m.has(b))m.set(b,[]);m.get(b).push(l)};
+    for(const q of G.cross)if(q.X>0){
+      const k=q.x.t+q.y.t;if(!pairs.has(k))pairs.set(k,[]);pairs.get(k).push(q);link(q.x,q.y,{p:q,back:false});link(q.y,q.x,{p:q,back:true});reset();
       for(const [from,md,to,back] of [[q.x,q.f,q.y,false],[q.y,q.b,q.x,true]])for(const a of from.live){
         const h=mul(a.f,md);
         for(const z of to.live){const t=mul(h,z.b);take(q.y,[{p:a,back:false},{p:q,back},{p:z,back:true}],t,score(t,cost(a,q,z)))}
@@ -472,10 +479,23 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       if(top)tri.push(top);
     }
     for(const ps of pairs.values())if(ps.length>1){ // intre doua fonduri fara ETH, de ex. USDC -> cbBTC -> USDC; sumele se trec in ETH
-      const x=ps[0].x,e=mid(x),entry=x.live.reduce((a,b)=>b.X>a.X?b:a,{X:0});reset();if(!e||!entry.t)continue;
+      const x=ps[0].x,e=mid(x),entry=!x.live.length?{}:x.live.reduce((a,b)=>b.X>a.X?b:a,{X:0});reset();if(!e||!entry.t)continue;
       const w=(p,q)=>{const t=mul(p.f,q.b);return[t[0]*e,t[1]*e,t[2]*e*e]}; // v (ETH) = x/e
       for(const p of ps)for(const q of ps)if(p!==q){const t=w(p,q),c=take(p.y,[{p,back:false},{p:q,back:true}],t,score(t,cost(p,q)));if(c){c.from=x.sym;c.pre=[{p:entry,back:false}]}}
       if(top)tri.push(top);
+    }
+    // trei tokenuri fara moneda retelei, de ex. USDC -> WETH -> LINK -> USDC
+    const fn=l=>l.back?l.p.b:l.p.f,few=l=>l.length<4?l:[...l].sort((a,b)=>keep(b)-keep(a)).slice(0,4),order=new Map(G.markets.map((m,i)=>[m,i]));
+    for(const [a,na] of adj)if(a.live?.length){
+      const e=mid(a),entry=a.live.reduce((x,y)=>y.X>x.X?y:x);if(!e)continue;
+      for(const [b,ab] of na)for(const [c,bc] of adj.get(b)||[]){
+        const ca=c!==a&&adj.get(c)?.get(a);if(!ca||(b.live?.length&&order.get(b)<order.get(a))||(c.live?.length&&order.get(c)<order.get(a)))continue;
+        reset();
+        for(const l1 of few(ab))for(const l2 of few(bc)){const h=mul(fn(l1),fn(l2));for(const l3 of few(ca)){
+          const u=mul(h,fn(l3)),t=[u[0]*e,u[1]*e,u[2]*e*e],k=take(b,[l1,l2,l3],t,score(t,cost(l1.p,l2.p,l3.p)));if(k){k.from=a.sym;k.pre=[{p:entry,back:false}]}
+        }}
+        if(top)tri.push(top);
+      }
     }
     const by=(a,b)=>b.est-a.est;
     rows.sort((a,b)=>by(a.top,b.top));tri.sort(by);hits.sort(by);

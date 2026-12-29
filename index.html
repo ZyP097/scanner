@@ -248,7 +248,7 @@ async function agent(fresh){
     const d=await data(fresh),L=ranked(d);choices();
     $("amsg").textContent=`Ultima rulare: ${when(d.last)}. Rulări: ${d.runs}, din ${when(d.since)}.`;
     $("asum").replaceChildren(...L.map(([k,c])=>{const u=c.usd||0;return row(INFO[k].name,c.s3>0?`${money(c.s3*u)} au ținut 3 s`:c.sum>0?`${money(c.sum*u)} au ținut ${secs(c.hold)}`:"nimic care să țină",
-      `${c.pools} fonduri, ${big(c.min)} min. ${c.plus} ocazii, în total ${money(c.all*u)}. ${c.held} au ținut ${secs(c.hold)}, ${c.h3||0} peste 3 s, ${c.h10||0} peste 10 s.`+(c.min>=60&&c.s3>0?` În ritmul acesta: ${money(perDay(c,"s3"))} pe zi din cele de peste 3 s.`:""),c.sum>0?"pos":"")}));
+      `${c.pools} fonduri, ${big(c.min)} min. ${c.plus} ocazii, în total ${money(c.all*u)}. ${c.held} au ținut ${secs(c.hold)}${c.hold<2900?`, ${c.h3||0} peste 3 s`:""}, ${c.h10||0} peste 10 s.`+(c.min>=60&&c.s3>0?` În ritmul acesta: ${money(perDay(c,"s3"))} pe zi din cele de peste 3 s.`:""),c.sum>0?"pos":"")}));
     const f3=d.finds.filter(o=>o.ms>=3000).slice(0,25);$("finds3").replaceChildren(...f3.map(o=>find(o,d)));if(!f3.length)$("finds3").append(el("p","Niciuna până acum."));
     $("finds").replaceChildren(...d.finds.slice(0,30).map(o=>find(o,d)));if(!d.finds.length)$("finds").append(el("p","Nicio ocazie găsită până acum."));
     $("aserv").replaceChildren(...L.filter(([,c])=>c.servers?.length).map(([k,c])=>row(INFO[k].name,`${c.servers[0].h}, ${c.servers[0].ms} ms`,`din ${c.tested} testate. Rezerve: ${c.servers.slice(1,4).map(x=>x.h).join(", ")||"niciuna"}`)));
