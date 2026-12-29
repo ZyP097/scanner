@@ -405,7 +405,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       const h=(await rpc("eth_call",[simCall(simData(l)),tag,simState()],own)).slice(130);let o=0;
       if(!h)throw Error("serverul nu permite simularea");
       for(const {c,xs} of l){
-        const unit=c.pre?10**c.legs[0].p.x.dec*mid(c.legs[0].p.x)/1e18:0;let best=null; // unitati din tokenul de pornire pentru 1 wei
+        const l0=c.legs[0],t0=l0&&(l0.back?l0.p.y:l0.p.x),unit=c.pre?10**t0.dec*mid(t0)/1e18:0;let best=null; // unitati din tokenul de pornire pentru 1 wei
         for(const x of xs){
           const [out,g,start,...mids]=Array.from({length:6},()=>word(h,o++));if(!out)continue;
           learn(c.legs,start,mids);

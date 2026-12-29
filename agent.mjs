@@ -5,7 +5,7 @@ import fs from "node:fs";
 import {fork} from "node:child_process";
 import {CHAINS,createEngine,pathText,host} from "./engine.js";
 import {NETS} from "./nets.js";
-const VERSION=5,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in variatia gasului
+const VERSION=6,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in variatia gasului
   wait=ms=>new Promise(f=>setTimeout(f,ms)),eth=v=>Number(v)/1e18,log=(...a)=>console.log(new Date().toISOString().slice(11,19),...a);
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return d}};
 
