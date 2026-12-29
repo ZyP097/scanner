@@ -104,12 +104,12 @@ export class Database {
       test: { successful: test.successful, failed: test.failed },
       simulation: { opportunities: sim.total, passedAllChecks: sim.passed, rejected: sim.rejected, bestNetUsd: sim.best === null ? null : Number(sim.best), estimatedNetUsd: Number(sim.estimated) },
       daily: (await this.q("SELECT * FROM daily_profit ORDER BY day DESC LIMIT 90")).map((d) => ({ day: +d.day, netUsd: Number(d.net_usd), gasUsd: Number(d.gas_usd), volumeUsd: Number(d.volume_usd), successful: Number(d.successful), failed: Number(d.failed) })).reverse(),
-      market: (await this.q("SELECT * FROM (SELECT * FROM market_samples ORDER BY at DESC LIMIT 1440) s ORDER BY at")).map((m) => ({ at: +m.at, ethUsd: m.eth_usd, bestNetUsd: m.best_net_usd, bestMarginBps: m.best_margin_bps })),
+      market: (await this.q("SELECT * FROM (SELECT * FROM market_samples ORDER BY at DESC LIMIT 1440) s ORDER BY at")).map((m) => ({ at: +m.at, ethUsd: m.eth_usd, bestNetUsd: m.best_net_usd, bestNetBps: m.best_net_bps })),
       gas: (await this.q("SELECT * FROM (SELECT * FROM gas_stats ORDER BY at DESC LIMIT 1440) s ORDER BY at")).map((g) => ({ at: +g.at, gwei: g.gwei })),
     };
   }
-  async sampleMarket(m: { ethUsd: number | null; bestNetUsd: number | null; bestRoute: string | null; bestMarginBps: number | null; pools: number; routes: number; scans: number }) {
-    await this.q("INSERT INTO market_samples (at, eth_usd, best_net_usd, best_route, best_margin_bps, pools, routes, scans) VALUES (now(),$1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", [m.ethUsd, m.bestNetUsd, m.bestRoute, m.bestMarginBps, m.pools, m.routes, m.scans]);
+  async sampleMarket(m: { ethUsd: number | null; bestNetUsd: number | null; bestRoute: string | null; bestNetBps: number | null; pools: number; routes: number; scans: number }) {
+    await this.q("INSERT INTO market_samples (at, eth_usd, best_net_usd, best_route, best_net_bps, pools, routes, scans) VALUES (now(),$1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", [m.ethUsd, m.bestNetUsd, m.bestRoute, m.bestNetBps, m.pools, m.routes, m.scans]);
   }
   async sampleGas(gwei: number, block: number | null) { await this.q("INSERT INTO gas_stats (at, gwei, block_number) VALUES (now(),$1,$2) ON CONFLICT DO NOTHING", [gwei, block]); }
 

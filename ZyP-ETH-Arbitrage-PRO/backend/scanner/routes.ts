@@ -14,8 +14,16 @@ export const pathText = (r: Route) => r.legs[0].tokenIn.symbol + r.legs.map((l) 
 
 interface Edge { leg: Leg; curve: Curve }
 
-/** Toate traseele inchise cu 2, 3 si 4 schimburi care pornesc din tokenurile imprumutate. */
-export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets: Token[], loanFee: number, limit = 400): RouteEstimate[] {
+/** Sub aceasta adancime (rezerva virtuala, in dolari) un fond are pret, dar nu are cu ce sa-l sustina: diferenta exista doar pe hartie. */
+const MIN_DEPTH_USD = 2_000;
+/** Un traseu care ar lasa mai putin de atat dupa comisionul Aave este praf. */
+export const MIN_WORTH_USD = 0.005;
+
+/**
+ * Toate traseele inchise cu 2, 3 si 4 schimburi care pornesc din tokenurile imprumutate, in ordinea folosului: intai cele
+ * care lasa ceva dupa comisionul Aave (dupa suma), apoi cele mai aproape de prag (dupa marja), la urma fondurile aproape goale.
+ */
+export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets: Token[], loanFee: number, limit = 400, usd: (address: string) => number | null = () => 1): RouteEstimate[] {
   const out = new Map<string, Map<string, Edge[]>>(), tokens = new Map<string, Token>();
   for (const pool of pools) {
     const s = states.get(pool.id);
@@ -29,13 +37,15 @@ export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets
   }
   for (const m of out.values()) for (const l of m.values()) l.sort((a, b) => marginal(b.curve) - marginal(a.curve));
   const edges = (a: string, b: string, top = 99) => (out.get(a)?.get(b) ?? []).slice(0, top);
-  const results: RouteEstimate[] = [];
+  const results: (RouteEstimate & { tier: number; worth: number })[] = [];
+  const depth = new Map(pools.map((p) => { const s = states.get(p.id); return [p.id, s ? Math.max(s.x * (usd(p.token0.address) ?? 0), s.y * (usd(p.token1.address) ?? 0)) : 0] as const; }));
   const add = (asset: Token, path: Edge[]) => {
     const ids = new Set(path.map((e) => e.leg.pool.id));
     if (ids.size !== path.length) return; // un fond nu poate aparea de doua ori
     const t = path.slice(1).reduce((c, e) => chain(c, e.curve), path[0].curve), legs = path.map((e) => e.leg);
     const x = optimalInput(t, loanFee), gross = x ? output(t, x) - x : 0;
-    results.push({ route: { id: routeId(asset, legs), asset, legs, strategy: strategyOf(legs) }, marginBps: marginBps(t), optimalAmount: x, grossProfit: gross, netAfterLoanFee: x ? gross - x * loanFee : 0 });
+    const net = x ? gross - x * loanFee : 0, worth = net * (usd(asset.address) ?? 0), deep = path.every((e) => depth.get(e.leg.pool.id)! >= MIN_DEPTH_USD);
+    results.push({ route: { id: routeId(asset, legs), asset, legs, strategy: strategyOf(legs) }, marginBps: marginBps(t), optimalAmount: x, grossProfit: gross, netAfterLoanFee: net, worth, tier: worth >= MIN_WORTH_USD ? 2 : deep ? 1 : 0 });
   };
   for (const asset of assets) {
     const A = asset.address, near = [...(out.get(A)?.keys() ?? [])];
@@ -51,5 +61,5 @@ export function findRoutes(pools: Pool[], states: Map<string, PoolState>, assets
       }
     }
   }
-  return results.sort((p, q) => q.marginBps - p.marginBps).slice(0, limit);
+  return results.sort((p, q) => q.tier - p.tier || (p.tier === 2 ? q.worth - p.worth : q.marginBps - p.marginBps)).slice(0, limit).map(({ tier: _t, worth: _w, ...e }) => e);
 }

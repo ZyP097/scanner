@@ -12,3 +12,5 @@ out/
 *.log
 backups/
 deployments/local*.json
+next-env.d.ts
+*.tsbuildinfo

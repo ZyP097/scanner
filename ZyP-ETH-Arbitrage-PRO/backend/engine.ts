@@ -145,7 +145,7 @@ export class Engine {
       pools.forEach((p, k) => { const s = parseState(p, results.slice(i, (i += calls[k].length))); if (s) this.states.set(p.id, s); else this.states.delete(p.id); });
       this.observe(pools);
       const assets = Object.keys(this.net.loanAssets).map((s) => this.net.tokens[s]);
-      this.estimates = findRoutes(pools, this.states, assets, 0.0005);
+      this.estimates = findRoutes(pools, this.states, assets, 0.0005, 400, (a) => this.oracle.usd(a));
       const alive = new Set(this.estimates.filter((e) => e.netAfterLoanFee > 0).map((e) => this.gapKey(e)));
       for (const k of this.known.keys()) if (!alive.has(k)) this.known.delete(k); // diferenta s-a inchis: data viitoare este alta oportunitate
     }
@@ -243,15 +243,15 @@ export class Engine {
 
   // ---------- tabelul pietei, cu cotatii exacte ----------
   async refreshRows() {
-    const seen = new Set<string>(), pick: RouteEstimate[] = [];
-    for (const e of this.estimates) { // cel mai bun traseu pentru fiecare combinatie de perechi si DEX-uri
-      const k = `${e.route.legs.map((l) => `${l.pool.dex}${l.tokenOut.symbol}`).join()}|${e.route.asset.symbol}`; if (seen.has(k)) continue;
-      seen.add(k); pick.push(e); if (pick.length >= 16) break;
+    const seen = new Set<string>(), pick: RouteEstimate[] = [], room = { pair: 12, longer: 8 };
+    for (const e of this.estimates) { // cel mai bun traseu pentru fiecare combinatie de perechi si DEX-uri; 12 locuri pentru doua schimburi, 8 pentru trasee mai lungi
+      const k = `${e.route.legs.map((l) => `${l.pool.dex}${l.tokenOut.symbol}`).join()}|${e.route.asset.symbol}`, kind = e.route.legs.length === 2 ? "pair" : "longer"; if (seen.has(k) || !room[kind]) continue;
+      seen.add(k); room[kind]--; pick.push(e); if (!room.pair && !room.longer) break;
     }
     if (!pick.length) return;
     const items = pick.map((e) => {
       const usd = this.oracle.usd(e.route.asset.address) ?? 1, thin = Math.min(...e.route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? s.x * (this.oracle.usd(l.pool.token0.address) ?? 0) : 0; }));
-      const amount = Math.min(e.optimalAmount || Math.min(1_000, Math.max(20, thin * 0.002)) / usd, this.maxLoan(e.route.asset.symbol, usd)); return { e, usd, amount: fromNumber(amount, e.route.asset.decimals) };
+      const amount = Math.min(e.optimalAmount * usd >= 20 ? e.optimalAmount : Math.min(1_000, Math.max(20, thin * 0.002)) / usd, this.maxLoan(e.route.asset.symbol, usd)); return { e, usd, amount: fromNumber(amount, e.route.asset.decimals) };
     }).filter((x) => x.amount > 0n);
     const quotes = await this.lens.quote(items.map((x) => ({ route: x.e.route, amount: x.amount }))), price = await this.gas.gasPrice(), eth = this.oracle.eth ?? 0;
     this.rows.clear(); this.quoteFailures = {};
@@ -262,11 +262,12 @@ export class Engine {
       const curves = route.legs.map((l) => { const s = this.states.get(l.pool.id); return s ? legCurve(l, s) : null; }), impact = curves.every(Boolean) ? impactBps(curves.slice(1).reduce((c, m) => chain(c!, m!), curves[0])!, a) : null;
       const two = route.legs.length === 2, stable = route.asset.symbol !== "WETH", buy = two ? (stable ? a / outs[0] : outs[0] / final) : null, sell = two ? (stable ? final / outs[0] : outs[0] / a) : null;
       const volumes = route.legs.map((l) => this.volumes.get(l.pool.id)), net = gross - fee - gasUsd;
-      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, grossProfitUsd: gross, netProfitUsd: net, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
+      this.rows.set(route.id, { routeId: route.id, pair: route.legs.map((l) => l.tokenIn.symbol).join("/"), path: pathText(route), strategy: route.strategy, dexA: route.legs[0].pool.label, dexB: route.legs[route.legs.length - 1].pool.label, buyPrice: buy, sellPrice: sell, differenceBps: (final / a - 1) * 10_000, liquidityUsd: Math.min(...route.legs.map((l) => l.pool.liquidityUsd)), volumeUsd: volumes.every((v) => v !== undefined) ? Math.min(...(volumes as number[])) : null, amount: a, assetSymbol: route.asset.symbol, priceImpactBps: impact, estimatedGasUsd: gasUsd, flashLoanFeeUsd: fee, grossProfitUsd: gross, netProfitUsd: net, netBps: (net / (a * usd)) * 10_000, exact: true, riskScore: this.recent.find((o) => o.route.id === route.id)?.risk.score ?? null, status: net > this.settings.minNetProfitUsd ? "PROFITABILA" : net > 0 ? "SUB PRAG" : "SUB COST", updatedAt: Date.now() });
     });
     this.bus.emit("market"); await this.cache.put("market", this.marketRows(), 60);
   }
-  marketRows() { return [...this.rows.values()].sort((a, b) => b.netProfitUsd - a.netProfitUsd); }
+  /** Intai cele pe plus, dupa suma; apoi cele carora le lipseste cel mai putin, raportat la suma imprumutata. */
+  marketRows() { return [...this.rows.values()].sort((a, b) => Number(b.netProfitUsd > 0) - Number(a.netProfitUsd > 0) || (a.netProfitUsd > 0 ? b.netProfitUsd - a.netProfitUsd : b.netBps - a.netBps)); }
 
   /** Volumul pe 24 h nu se poate citi direct din contracte; il luam din DexScreener si il aratam ca atare. */
   private async refreshVolumes() {
@@ -299,8 +300,8 @@ export class Engine {
   }
   async sample() {
     if (!this.db.ok) return;
-    const best = this.marketRows()[0], e = this.estimates[0];
-    await this.db.sampleMarket({ ethUsd: this.oracle.eth, bestNetUsd: best?.netProfitUsd ?? null, bestRoute: best?.path ?? null, bestMarginBps: e?.marginBps ?? null, pools: this.pools.length, routes: this.estimates.length, scans: this.scans });
+    const best = this.marketRows()[0];
+    await this.db.sampleMarket({ ethUsd: this.oracle.eth, bestNetUsd: best?.netProfitUsd ?? null, bestRoute: best?.path ?? null, bestNetBps: best?.netBps ?? null, pools: this.pools.length, routes: this.estimates.length, scans: this.scans });
     const gwei = Number(await this.gas.gasPrice()) / 1e9; await this.db.sampleGas(gwei, this.lastBlock);
   }
 

@@ -33,7 +33,7 @@ CREATE TABLE transactions (
 CREATE INDEX transactions_time ON transactions (submitted_at DESC);
 CREATE TABLE gas_stats (at timestamptz PRIMARY KEY, gwei double precision NOT NULL, block_number bigint);
 CREATE TABLE market_samples (
-  at timestamptz PRIMARY KEY, eth_usd double precision, best_net_usd double precision, best_route text, best_margin_bps double precision, pools integer NOT NULL, routes integer NOT NULL, scans integer NOT NULL
+  at timestamptz PRIMARY KEY, eth_usd double precision, best_net_usd double precision, best_route text, best_net_bps double precision, pools integer NOT NULL, routes integer NOT NULL, scans integer NOT NULL
 );
 CREATE TABLE system_events (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), type text NOT NULL, severity text NOT NULL, message text NOT NULL, data jsonb);
 CREATE INDEX system_events_time ON system_events (at DESC);

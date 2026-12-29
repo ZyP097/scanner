@@ -1,4 +1,5 @@
 import type { AiAnalysis, Pool, Route, RouteEstimate } from "../shared/types.js";
+import { MIN_WORTH_USD } from "../scanner/routes.js";
 import { median } from "../shared/util.js";
 import { evaluate, LogisticModel, type Metrics, wilson } from "./model.js";
 
@@ -64,15 +65,19 @@ export class Analyzer {
   }
   private static dexes(r: Route) { return [...new Set(r.legs.map((l) => l.pool.dex))].sort().join("+"); }
 
-  /** Se apeleaza la fiecare stare noua, cu toate traseele estimate. O diferenta se numara o singura data, chiar daca apare pe mai multe trasee. */
+  /**
+   * Se apeleaza la fiecare stare noua, cu toate traseele estimate. O diferenta se numara o singura data, chiar daca apare pe mai multe trasee.
+   * Se numara numai cele care ar lasa ceva dupa comisionul Aave: diferentele de praf raman deschise la nesfarsit fiindca nu le vrea nimeni si
+   * ar face ca sansele celor adevarate sa para mai mari decat sunt. O diferenta se considera inchisa cand scade sub jumatate din acest prag.
+   */
   observeGaps(estimates: RouteEstimate[], usd: (address: string) => number | null, now = Date.now()) {
-    const alive = new Map(estimates.filter((e) => e.marginBps > 0).map((e) => [e.route.id, e]));
+    const worth = (e: RouteEstimate) => e.netAfterLoanFee * (usd(e.route.asset.address) ?? 0), alive = new Map(estimates.filter((e) => worth(e) >= MIN_WORTH_USD / 2).map((e) => [e.route.id, e]));
     for (const [id, g] of this.open) {
       const age = now - g.startedAt, still = alive.has(id);
       if (still) { g.lastSeen = now; if (g.survived === null && age >= g.horizonMs) g.survived = true; if (age > 600_000) this.close(id, g, age); } // peste 10 minute nu mai este o ocazie, este o diferenta permanenta
       else { if (g.survived === null) g.survived = age >= g.horizonMs; this.close(id, g, age); }
     }
-    for (const e of [...alive.values()].sort((a, b) => b.marginBps - a.marginBps)) {
+    for (const e of [...alive.values()].filter((e) => worth(e) >= MIN_WORTH_USD).sort((a, b) => worth(b) - worth(a))) {
       const pools = e.route.legs.map((l) => l.pool.id), price = usd(e.route.asset.address);
       if (price === null || this.open.has(e.route.id) || [...this.open.values()].some((g) => g.pools.some((p) => pools.includes(p)))) continue;
       this.open.set(e.route.id, { id: `${e.route.id}@${now}`, startedAt: now, routeId: e.route.id, dexes: Analyzer.dexes(e.route), features: this.features(e, price), marginBps: e.marginBps, lifetimeMs: null, survived: null, horizonMs: this.horizonMs, pools, lastSeen: now });

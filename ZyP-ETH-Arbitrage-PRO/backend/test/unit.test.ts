@@ -50,6 +50,11 @@ describe("Traseele", () => {
     for (const { route } of routes) { assert.equal(route.legs[0].tokenIn, route.asset); assert.equal(route.legs.at(-1)!.tokenOut, route.asset); route.legs.slice(1).forEach((l, i) => assert.equal(l.tokenIn, route.legs[i].tokenOut)); assert.equal(new Set(route.legs.map((l) => l.pool.id)).size, route.legs.length); }
   });
   it("cel mai bun traseu cumpara unde este ieftin si vinde unde este scump", () => { const best = routes.filter((r) => r.route.legs.length === 2 && r.route.asset === WETH)[0]; assert.equal(best.route.legs[0].pool.id, "c3"); assert.ok(best.netAfterLoanFee > 0); });
+  it("un fond aproape gol nu ocupa locul traseelor adevarate, oricat de mare ii este marja", () => {
+    const ghost = pool("gol", "UNISWAP_V3", WETH, USDC, 50_000), s = new Map(states).set("gol", state(0.00001, 0.03)), usd = (a: string) => (a === WETH.address ? 1550 : a === USDC.address ? 1 : 0.1), all = findRoutes([...pools, ghost], s, [WETH, USDC], 0.0005, 10_000, usd);
+    const through = (r: (typeof all)[number]) => r.route.legs.some((l) => l.pool.id === "gol"), first = all.findIndex(through);
+    assert.ok(all[first].marginBps > all[0].marginBps); assert.ok(all.slice(first).every(through), "dupa primul traseu prin fondul gol nu mai urmeaza niciunul adevarat");
+  });
   it("un fond fara stare este ignorat", () => { const s = new Map(states); s.delete("c3"); assert.ok(!findRoutes(pools, s, [WETH], 0.0005).some((r) => r.route.legs.some((l) => l.pool.id === "c3"))); });
   it("sensul stabileste numele strategiei", () => { const l = (p: Pool): Leg => ({ pool: p, tokenIn: WETH, tokenOut: USDC }); assert.equal(strategyOf([l(pools[0]), l(pools[2])]), "DIRECT"); assert.equal(strategyOf([l(pools[2]), l(pools[0])]), "REVERSE"); });
   it("identificatorul depinde de traseu, suma si bloc", () => { const r = routes[0].route; assert.equal(opportunityId(r, 5n, 1), opportunityId(r, 5n, 1)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 5n, 2)); assert.notEqual(opportunityId(r, 5n, 1), opportunityId(r, 6n, 1)); });
@@ -75,10 +80,14 @@ describe("AI Analyzer", () => {
   });
   it("daca datele sunt zgomot, modelul nu este folosit", () => { const a = new Analyzer(500), rnd = lcg(11); a.load(Array.from({ length: 800 }, (_, i) => gap(i, rnd() < 0.5, rnd() * 40))); if (a.report().status === "MODEL ACTIV") assert.ok(a.metrics!.brier < a.metrics!.baselineBrier); assert.ok(Math.abs(a.probability(route, gap(0, true, 20).features).executionProbability! - 0.5) < 0.1); });
   it("durata unei diferente se masoara o singura data, chiar daca apare pe mai multe trasee", () => {
-    const a = new Analyzer(500), e = (id: string, pools: string[], m: number) => ({ route: { id, asset: WETH, strategy: "DIRECT" as const, legs: pools.map((p) => ({ pool: pool(p, "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC })) }, marginBps: m, optimalAmount: 1, grossProfit: 0, netAfterLoanFee: 0 }), usd = () => 1550;
+    const a = new Analyzer(500), e = (id: string, pools: string[], m: number) => ({ route: { id, asset: WETH, strategy: "DIRECT" as const, legs: pools.map((p) => ({ pool: pool(p, "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC })) }, marginBps: m, optimalAmount: 1, grossProfit: 0, netAfterLoanFee: m / 10_000 }), usd = () => 1550;
     a.observeGaps([e("r1", ["a", "b"], 5), e("r2", ["a", "c"], 4)], usd, 0); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 300); a.observeGaps([e("r1", ["a", "b"], 5)], usd, 700); a.observeGaps([], usd, 900);
     assert.equal(a.closed.length, 1); assert.equal(a.closed[0].survived, true); assert.equal(a.closed[0].lifetimeMs, 900);
     a.observeGaps([e("r1", ["a", "b"], 5)], usd, 1_000); a.observeGaps([], usd, 1_200); assert.equal(a.closed[1].survived, false);
+  });
+  it("diferentele de praf nu intra in datele de invatare", () => {
+    const a = new Analyzer(500), dust = { route: { id: "p", asset: WETH, strategy: "DIRECT" as const, legs: [{ pool: pool("a", "UNISWAP_V3", WETH, USDC), tokenIn: WETH, tokenOut: USDC }] }, marginBps: 900, optimalAmount: 1e-6, grossProfit: 1e-7, netAfterLoanFee: 1e-7 };
+    a.observeGaps([dust], () => 1550, 0); a.observeGaps([], () => 1550, 900); assert.equal(a.closed.length, 0);
   });
   it("AUC, Brier si intervalul Wilson au valorile cunoscute", () => { const m = evaluate([0.9, 0.8, 0.3, 0.1], [1, 1, 0, 0], 0.5); assert.equal(m.auc, 1); assert.ok(Math.abs(m.brier - 0.0375) < 1e-12); assert.equal(evaluate([0.5, 0.5], [1, 0], 0.5).auc, 0.5); const [lo, hi] = wilson(5, 10); assert.ok(Math.abs(lo - 0.2366) < 1e-3 && Math.abs(hi - 0.7634) < 1e-3); });
   it("modelul poate fi explicat", () => { const m = new LogisticModel(["a", "b"]).train([[0, 1], [1, 1], [2, 1], [3, 1]], [0, 0, 1, 1]); assert.equal(m.explain([3, 1])[0].name, "a"); assert.ok(m.explain([3, 1])[0].effect > 0); });
