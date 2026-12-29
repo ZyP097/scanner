@@ -10,10 +10,10 @@ const VERSION=6,MINUSD=.005, // sub jumatate de cent nu conteaza: se pierde in v
 const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return d}};
 
 // ---------- procesul unei retele ----------
-async function child({key,list,px,rpcs,minutes,self}){
-  const N=NETS[key],main=!!N.main,G=createEngine(main?key:{...N,rpcs:[]}),C=G.chain;if(main)C.v4=N.v4;
+async function child({key,list,px,rpcs,minutes,self,wide}){
+  const N=NETS[key],main=!!N.main,G=createEngine(main?key:{...N,rpcs:[]}),C=G.chain;if(main)C.v4=N.v4;G.wide=!!wide;
   const s={looks:0,changes:0,plus:0,all:0,held:0,sum:0,h3:0,s3:0,h10:0,s10:0,won:0,wonMs:0,wonTip:0,wonNet:0,min:0,best:null,lastErr:null,hours:{}},finds=[],tracks=[];
-  const open=new Map(),until=Date.now()+(minutes+6)*60000;let end=0,started=0,fails=0,first=true;
+  const open=new Map(),until=Date.now()+(minutes+(wide?12:6))*60000;let end=0,started=0,fails=0,first=true;
   while(Date.now()<(end||until)){
     const t=Date.now();
     try{
@@ -52,10 +52,10 @@ async function child({key,list,px,rpcs,minutes,self}){
         if(!r.same)first=false;
       }
     }catch(e){fails++;s.lastErr=e.message.slice(0,140);if(fails%5===1)log(N.name,G.url&&host(G.url),e.message.slice(0,200));if(!end)G.url=null;await wait(1500)}
-    await wait(Math.max(10,C.every-(Date.now()-t)));
+    await wait(Math.max(10,(wide?2500:C.every)-(Date.now()-t)));
   }
   if(started){
-    s.min=(Math.min(Date.now(),end)-started)/60000;await Promise.race([Promise.all(tracks),wait(45000)]);
+    s.min=(Math.min(Date.now(),end)-started)/60000;await Promise.race([Promise.all(tracks),wait(wide?190000:45000)]);
     if(self)try{let r;for(let k=0;k<12&&!r;k++){r=await G.scan({full:true,tip:0n});await wait(400)}if(r)s.top=r.good.slice(0,6).map(c=>`${pathText(c)} | est ${c.est.toPrecision(3)} sim ${eth(c.net).toPrecision(3)} suma ${eth(c.x).toPrecision(3)}`)}catch{}
   }
   s.reads=G.stat.reads;s.stale=G.stat.stale;return{s,finds};
@@ -72,7 +72,7 @@ async function publicServers(){
   }catch(e){log("Chainlist",e.message);return{}}
 }
 // fondurile unei retele din DexScreener: pornim de la moneda ei si mergem din token in token
-async function crawl(key,max=60){
+async function crawl(key,max=60,cap=450){
   const N=NETS[key],ZERO="0".repeat(40),pools=new Map(),toks=new Map(),done=new Set(),hex=a=>(a||"").toLowerCase().replace(/^0x/,"");let w=N.weth||CHAINS[key]?.weth||null,px=0,err=0;
   const ask=async t=>{
     done.add(t);
@@ -91,12 +91,12 @@ async function crawl(key,max=60){
   if(!w){const c=[...toks.values()].filter(o=>o.s==="W"+N.sym).sort((a,b)=>b.liq-a.liq)[0];if(c){w=c.h;await ask(w)}}
   while(done.size<max){const t=[...toks.values()].filter(o=>!done.has(o.h)).sort((a,b)=>b.liq+b.v-a.liq-a.v)[0];if(!t)break;await ask(t.h)}
   if(!w&&toks.size){const c=[...toks.values()].filter(o=>o.s==="W"+N.sym).sort((a,b)=>b.liq-a.liq)[0];if(c)w=c.h}
-  return{w,px,at:Date.now(),err,list:[...pools.values()].sort((a,b)=>b.liq-a.liq).slice(0,450).map(({a,n})=>({a,n}))};
+  return{w,px,at:Date.now(),err,list:[...pools.values()].sort((a,b)=>b.liq-a.liq).slice(0,cap).map(({a,n})=>({a,n}))};
 }
 
 // ---------- procesul principal ----------
 async function parent(){
-  const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),self=!!process.env.SELFTEST,par=Number(process.env.PARALLEL||8);
+  const file=process.argv[2]||"agent.json",minutes=Number(process.env.MINUTES||10),self=!!process.env.SELFTEST,wide=!!process.env.WIDE,par=Number(process.env.PARALLEL||8);
   let db=read(file,{});if(db.v!==VERSION)db={v:VERSION,since:Date.now(),runs:0,chains:{},finds:[]};
   // retelele principale la fiecare rulare, plus doua dintre celelalte, prin rotatie
   const CORE=["polygon","bsc","base","arb","avax","hyper"],rest=Object.keys(NETS).filter(k=>!CORE.includes(k)),turn=[0,1].map(i=>rest[(db.runs*2+i)%rest.length]);
@@ -104,16 +104,17 @@ async function parent(){
   const more=await publicServers(),ready=[],jobs=[];let crawling=true;
   const crawler=(async()=>{for(const k of keys){
     const c=db.chains[k]??={};
+    if(wide){try{const r=await crawl(k,Number(process.env.WIDE)||300,3000);log(NETS[k].name,"DexScreener larg:",r.list.length,"fonduri, pret",r.px,"erori",r.err);c.wl=r;if(r.px)c.px=r.px;if(r.w)c.w=r.w}catch(e){log(NETS[k].name,"DexScreener",e.message)}ready.push(k);continue}
     if(!c.list||!c.px||Date.now()-(c.listAt||0)>8*3600e3)try{const r=await crawl(k);log(NETS[k].name,"DexScreener:",r.list.length,"fonduri, pret",r.px,"erori",r.err);if(r.list.length){c.list=r.list;c.px=r.px;c.w=r.w;c.listAt=r.at}}catch(e){log(NETS[k].name,"DexScreener",e.message)}
     ready.push(k);
   }crawling=false})();
   const worker=async()=>{
     while(crawling||ready.length){
       const k=ready.shift();if(!k){await wait(300);continue}
-      const c=db.chains[k];if(!c.list?.length){c.lastErr="fara fonduri in DexScreener";continue}
+      const c=db.chains[k],list=wide?c.wl?.list:c.list;delete c.wl;if(!list?.length){c.lastErr="fara fonduri in DexScreener";continue}
       const res=await new Promise(f=>{
-        const p=fork(process.argv[1],["child"]);let out=null;const kill=setTimeout(()=>p.kill("SIGKILL"),(minutes+9)*60000);
-        p.on("message",m=>{if(m==="gata?")p.send({key:k,list:c.list,px:c.px,w:c.w,rpcs:more[k]||[],minutes,self});else{out=m;p.kill()}});
+        const p=fork(process.argv[1],["child"]);let out=null;const kill=setTimeout(()=>p.kill("SIGKILL"),(minutes+(wide?18:9))*60000);
+        p.on("message",m=>{if(m==="gata?")p.send({key:k,list,px:c.px,w:c.w,rpcs:more[k]||[],minutes,self,wide});else{out=m;p.kill()}});
         p.on("exit",()=>{clearTimeout(kill);f(out)});
       });
       if(!res){c.lastErr="procesul s-a oprit";continue}

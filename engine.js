@@ -409,7 +409,8 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
         for(const x of xs){
           const [out,g,start,...mids]=Array.from({length:6},()=>word(h,o++));if(!out)continue;
           learn(c.legs,start,mids);
-          const gas=g+BigInt(BASEGAS),win=c.pre?BigInt(Math.round(Number(out-start)/unit)):out-start,net=win-gas*G.price-G.l1;
+          const gas=g+BigInt(BASEGAS),a=Number(out-start)/unit,b=Number(x)*(Number(out)/Number(start)-1), // a doua socoteala, fara pret: cat la suta a crescut suma platita
+            win=c.pre?BigInt(Math.round(a>0?Math.min(a,b):a)):out-start,net=win-gas*G.price-G.l1;
           if(!best||net>best.net)best={net,x,gas,out,start};
         }
         c.sim=best;
@@ -512,14 +513,15 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
     const t0=performance.now(),pools=G.pools(),[st]=await Promise.all([read(pools,G.tag,true),gasPrice(tip)]),now=Date.now();
     G.stat.reads++;G.head=Math.max(G.head,st.n);if(st.n&&st.n<G.last){G.stat.stale++;return null} // server ramas in urma
     const sig=st.raw.slice(1).join(),same=sig===old;let pick,r=current;
-    if(same){if(!todo.length)return null;pick=todo.splice(0,8)} // nimic nou: mai trecem prin cele ramase
+    const many=G.wide?64:8; // cautare larga: mai multe trasee deodata, mai rar
+    if(same){if(!todo.length)return null;pick=todo.splice(0,many)} // nimic nou: mai trecem prin cele ramase
     else{
       if(st.raw.slice(1).every(x=>!x))throw Error("serverul nu a trimis prețuri");
       old=sig;G.last=st.n;st.apply();r=current=routes();
       const uses=new Map();todo=[]; // cel mult 3 trasee prin acelasi fond, ca un fond ciudat sa nu ocupe toate locurile
-      for(const c of r.hits){if(todo.length>=60)break;if(c.legs.some(l=>(uses.get(l.p)||0)>=3))continue;for(const l of c.legs)uses.set(l.p,(uses.get(l.p)||0)+1);todo.push(c)}
-      pick=todo.splice(0,8);
-      if(full||now-lastFull>10000){lastFull=now;const k=new Set(pick.map(c=>c.key));pick=[...pick,...[...r.rows.slice(0,4).map(x=>x.top),...r.tri.slice(0,3)].filter(c=>!k.has(c.key))].slice(0,10)}
+      for(const c of r.hits){if(todo.length>=(G.wide?256:60))break;if(c.legs.some(l=>(uses.get(l.p)||0)>=3))continue;for(const l of c.legs)uses.set(l.p,(uses.get(l.p)||0)+1);todo.push(c)}
+      pick=todo.splice(0,many);
+      if(full||now-lastFull>10000){lastFull=now;const k=new Set(pick.map(c=>c.key));pick=[...pick,...[...r.rows.slice(0,4).map(x=>x.top),...r.tri.slice(0,3)].filter(c=>!k.has(c.key))].slice(0,many+2)}
     }
     if(pick.length&&G.simOK!==false)await G.simulate(pick.map(c=>({c,xs:sizes(c)})));
     if(ghosts.size>3000)for(const [k,g] of ghosts)if(g.until<now)ghosts.delete(k);
@@ -536,7 +538,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
   };
   // Cat rezista ocazia: aceeasi suma, acelasi traseu, simulata din nou dupa hold/2, hold, 2x, 4x... pe serverele cunoscute.
   G.track=async(c,at=Date.now())=>{
-    const res={ms:0,after:null,at:{}},steps=[...new Set([C.hold/2,C.hold,1000,2000,3000,5000,10000,20000,40000].filter(t=>t>=C.hold/2))].sort((a,b)=>a-b);
+    const res={ms:0,after:null,at:{}},steps=[...new Set([C.hold/2,C.hold,1000,2000,3000,5000,10000,20000,40000,...(G.wide?[90000,180000]:[])].filter(t=>t>=C.hold/2))].sort((a,b)=>a-b);
     for(const k of steps){
       await wait(at+k-Date.now());
       const o={c:{legs:c.legs,pre:c.pre},xs:[c.x]};let net=null;
