@@ -12,7 +12,7 @@ const read=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return
 // ---------- procesul unei retele ----------
 async function child({key,list,px,rpcs,minutes,self,wide}){
   const N=NETS[key],main=!!N.main,G=createEngine(main?key:{...N,rpcs:[]}),C=G.chain;if(main)C.v4=N.v4;G.wide=!!wide;
-  const s={looks:0,changes:0,plus:0,all:0,held:0,sum:0,h3:0,s3:0,h10:0,s10:0,won:0,wonMs:0,wonTip:0,wonNet:0,min:0,best:null,lastErr:null,hours:{}},finds=[],tracks=[];
+  const s={looks:0,changes:0,plus:0,all:0,held:0,sum:0,h3:0,s3:0,h10:0,s10:0,won:0,wonMs:0,wonPaid:0,wonKept:0,lagN:0,lagMs:0,min:0,best:null,lastErr:null,hours:{}},finds=[],tracks=[];
   const open=new Map(),until=Date.now()+(minutes+(wide?12:6))*60000;let end=0,started=0,fails=0,first=true;
   while(Date.now()<(end||until)){
     const t=Date.now();
@@ -39,6 +39,7 @@ async function child({key,list,px,rpcs,minutes,self,wide}){
           open.set(c.key,pools);if(dup)continue;
           s.plus++;s.all+=eth(c.net);const hh=s.hours[new Date(r.at).getUTCHours()]??=[0,0];hh[0]++;hh[1]+=eth(c.net);
           const f={at:r.at,chain:key,n:r.n,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};if(first)f.old=true;finds.push(f); // old: era deja acolo cand am inceput
+          if(key==="bsc")G.lag(r.n,r.at).then(v=>{if(v!==null){f.lag=v;s.lagN++;s.lagMs+=v}}).catch(()=>{});
           tracks.push(G.track(c,r.at).then(async v=>{
             if(v.ms>=C.hold||f.net*s.usd>=.2)f.legs=c.legs.map(({p,back})=>({p:p.id||p.a,t:p.t,x:p.x.t,y:p.y.t,back,X:p.X,Y:p.Y,h:p.hooks})); // pentru verificare
             f.ms=v.ms;f.after=v.after===null?null:eth(v.after);const at=t=>eth(v.at[t]??0n);
@@ -47,7 +48,7 @@ async function child({key,list,px,rpcs,minutes,self,wide}){
             if(v.ms>=10000){s.h10++;s.s10+=at(10000);f.at10=at(10000)}
             if(v.ms>=10000)return;
             await wait(3000);const w=await G.winner(c,r.n);if(!w)return; // cine a luat-o si cat a platit
-            f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;s.wonTip+=w.tip;s.wonNet+=f.net}
+            f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;if(w.paid!==null){s.wonPaid+=w.paid;s.wonKept+=w.kept}}
           }).catch(e=>{s.lastErr=e.message.slice(0,140)}));
         }
         if(!r.same)first=false;
@@ -119,7 +120,7 @@ async function parent(){
         p.on("exit",()=>{clearTimeout(kill);f(out)});
       });
       if(!res){c.lastErr="procesul s-a oprit";continue}
-      const {s,finds}=res;for(const x of ["looks","changes","plus","all","held","sum","h3","s3","h10","s10","won","wonMs","wonTip","wonNet","min"])c[x]=(c[x]||0)+(s[x]||0);
+      const {s,finds}=res;for(const x of ["looks","changes","plus","all","held","sum","h3","s3","h10","s10","won","wonMs","wonPaid","wonKept","lagN","lagMs","min"])c[x]=(c[x]||0)+(s[x]||0);
       for(const [h,v] of Object.entries(s.hours)){const o=(c.hours??={})[h]??=[0,0];o[0]+=v[0];o[1]+=v[1]}
       if(s.best!==null&&(c.best==null||s.best>c.best)){c.best=s.best;c.bestPath=s.bestPath}
       for(const x of ["servers","tested","nTok","pools","routes","block","hold","usd","gas","lastErr","reads","stale","dex","got","top","simOK"])if(s[x]!==undefined)c[x]=s[x];
