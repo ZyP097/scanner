@@ -39,6 +39,8 @@ export class Executor {
   pending = 0;
   private busy = false;
   private nextNonce: number | null = null;
+  /** Tranzactiile urmarite chiar acum; restul celor fara rezultat sunt treaba functiei recover(). */
+  private readonly inFlight = new Set<string>();
 
   constructor(private readonly d: ExecutorDeps) {
     this.wallet = d.env.EXECUTOR_PRIVATE_KEY ? new Wallet(d.env.EXECUTOR_PRIVATE_KEY) : null;
@@ -77,7 +79,7 @@ export class Executor {
   }
 
   private async execute(o: Opportunity, minProfit: bigint) {
-    const { d } = this, s = d.settings(), stop = async (step: string, detail: string, status: Opportunity["status"] = "EXPIRED") => { this.step(o, step, false, detail); await this.finish(o, status); };
+    const { d } = this, s = d.settings(), mode = this.mode, stop = async (step: string, detail: string, status: Opportunity["status"] = "EXPIRED") => { this.step(o, step, false, detail); await this.finish(o, status); };
     if (!this.wallet || !this.contract) return stop("Configurare", "lipsesc portofelul sau contractul", "FAILED");
     if (d.breaker.blocked) return stop("Oprire", d.breaker.reason ?? "execuția este oprită", "REJECTED");
     if (!d.db.ok || !d.cache.ok) return stop("Servicii", "baza de date sau Redis nu răspund; fără evidență nu executăm", "REJECTED");
@@ -115,19 +117,24 @@ export class Executor {
     this.nextNonce ??= await d.provider.getTransactionCount(this.wallet.address, "pending");
     const nonce = this.nextNonce, raw = await this.wallet.signTransaction({ to: c.address, data, nonce, chainId: d.net.chainId, type: 2, gasLimit: (units * 125n) / 100n, maxFeePerGas: price * 2n, maxPriorityFeePerGas: 0n });
     const { keccak256 } = await import("ethers"), hash = keccak256(raw);
-    const row: TransactionRow = { hash, opportunityId: o.id, mode: this.mode as "TEST" | "LIVE", network: d.net.name, submittedAt: Date.now(), nonce, status: "PENDING", asset: o.asset.symbol, path: pathText(o.route), amount: o.amount, loanUsd };
+    // intre verificari si trimitere administratorul putea opri botul; oprirea are intotdeauna ultimul cuvant
+    const halted = () => (d.breaker.blocked ? d.breaker.reason ?? "execuția este oprită" : this.mode !== mode ? "modul de lucru s-a schimbat" : null);
+    if (halted()) return stop("Oprire", halted()!, "REJECTED");
+    const row: TransactionRow = { hash, opportunityId: o.id, mode: mode as "TEST" | "LIVE", network: d.net.name, submittedAt: Date.now(), nonce, status: "PENDING", asset: o.asset.symbol, path: pathText(o.route), amount: o.amount, loanUsd };
     await d.db.saveTransaction(row); // intai evidenta, apoi trimiterea: dupa o repornire stim ce a plecat
-    let sendError: string | null = null; try { await this.broadcast(raw); } catch (e) { sendError = errorText(e); }
+    if (halted()) { row.status = "DROPPED"; row.error = "oprită înainte de trimitere"; row.confirmedAt = Date.now(); await d.db.saveTransaction(row); return stop("Oprire", halted()!, "REJECTED"); }
+    this.inFlight.add(hash);
+    let sendError: string | null = null; try { await this.broadcast(raw, mode); } catch (e) { sendError = errorText(e); }
     this.nextNonce = nonce + 1; this.pending++; o.txHash = hash;
     // un raspuns cu eroare nu dovedeste ca tranzactia nu a ajuns in retea: hotaraste receipt-ul, nu raspunsul serverului
     this.step(o, "Tranzacție trimisă", !sendError, sendError ? `serverul a răspuns cu eroare, verific în rețea: ${sendError}` : hash); await this.finish(o, "SUBMITTED");
-    try { await this.confirm(o, row, request, usd, eth, c, sendError); } finally { this.pending--; }
+    try { await this.confirm(o, row, request, usd, eth, c, sendError); } finally { this.pending--; this.inFlight.delete(hash); }
   }
 
   /** In LIVE trimitem si direct la sequencer. Aceeasi tranzactie semnata nu poate fi executata de doua ori. */
-  private async broadcast(raw: string) {
+  private async broadcast(raw: string, mode: Mode) {
     const { d } = this, jobs: Promise<unknown>[] = [d.provider.send("eth_sendRawTransaction", [raw])];
-    if (this.mode === "LIVE" && d.env.USE_SEQUENCER_ENDPOINT) jobs.push(fetch(d.net.sequencerEndpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [raw] }), signal: AbortSignal.timeout(5_000) }).then(async (r) => { const j = (await r.json()) as { error?: { message: string } }; if (j.error) throw new Error(j.error.message); }));
+    if (mode === "LIVE" && d.env.USE_SEQUENCER_ENDPOINT) jobs.push(fetch(d.net.sequencerEndpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [raw] }), signal: AbortSignal.timeout(5_000) }).then(async (r) => { const j = (await r.json()) as { error?: { message: string } }; if (j.error) throw new Error(j.error.message); }));
     const results = await Promise.allSettled(jobs);
     if (results.every((r) => r.status === "rejected" && !/already known|nonce too low/i.test(String(r.reason?.message ?? r.reason)))) throw new Error(`trimiterea a eșuat: ${errorText((results[0] as PromiseRejectedResult).reason)}`);
   }
@@ -138,17 +145,17 @@ export class Executor {
     if (!receipt) {
       const mined = await d.provider.getTransactionCount(this.wallet!.address, "latest"), known = await d.provider.send("eth_getTransactionByHash", [row.hash]).catch(() => null);
       row.status = "DROPPED"; row.error = mined > row.nonce ? "nonce folosit de altă tranzacție" : sendError && !known ? `nu a ajuns în rețea: ${sendError}` : "neconfirmată până la termenul-limită"; row.confirmedAt = Date.now(); this.nextNonce = null;
-      await d.db.saveTransaction(row); if (mined <= row.nonce && known) await this.cancel(row.nonce);
+      await d.db.saveTransaction(row); if (mined <= row.nonce && known) await this.cancel(row.nonce, row.mode);
       this.step(o, "Confirmare", false, row.error); await this.finish(o, "FAILED"); d.breaker.failure(row.error); return;
     }
     await this.settle(o, row, receipt, request.asset, usd, eth, c.profitRecipient!);
   }
 
   /** O tranzactie blocata este inlocuita cu una goala, cu acelasi nonce, ca urmatoarele sa poata trece. */
-  private async cancel(nonce: number) {
+  private async cancel(nonce: number, mode: Mode) {
     try {
       const price = await this.d.gas.gasPrice(0);
-      await this.broadcast(await this.wallet!.signTransaction({ to: this.wallet!.address, value: 0n, nonce, chainId: this.d.net.chainId, type: 2, gasLimit: 100_000n, maxFeePerGas: price * 4n, maxPriorityFeePerGas: price }));
+      await this.broadcast(await this.wallet!.signTransaction({ to: this.wallet!.address, value: 0n, nonce, chainId: this.d.net.chainId, type: 2, gasLimit: 100_000n, maxFeePerGas: price * 4n, maxPriorityFeePerGas: price }), mode);
       logger.warn({ nonce }, "tranzacție blocată, înlocuită");
     } catch (e) { logger.error(errorText(e)); }
   }
@@ -183,6 +190,7 @@ export class Executor {
   /** Dupa o repornire, reia tranzactiile ramase fara rezultat. */
   async recover() {
     for (const t of await this.d.db.pendingTransactions()) {
+      if (this.inFlight.has(t.hash)) continue;
       const token = Object.values(this.d.net.tokens).find((x) => x.symbol === t.asset), usd = token ? this.d.oracle.usd(token.address) : null, eth = this.d.oracle.eth;
       if (!token || usd === null || eth === null || !this.contractState?.profitRecipient) continue;
       const row: TransactionRow = { hash: t.hash, opportunityId: t.opportunity_id, mode: t.mode, network: t.network, submittedAt: +t.submitted_at, nonce: t.nonce, status: "PENDING", asset: t.asset, path: t.path, amount: BigInt(t.amount), loanUsd: t.loan_usd };

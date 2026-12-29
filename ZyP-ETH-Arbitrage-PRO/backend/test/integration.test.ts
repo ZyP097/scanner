@@ -1,14 +1,8 @@
 // Cap-coada, pe o retea locala cu fondurile originale: motorul gaseste singur diferenta, trimite tranzactia si verifica soldul.
 // Are nevoie de PostgreSQL si Redis: TEST_DATABASE_URL si TEST_REDIS_URL. Fara ele testul pica, nu se sare peste el.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import { Contract, JsonRpcProvider, parseEther, parseUnits } from "ethers";
-import pg from "pg";
+import { Contract, type JsonRpcProvider, parseEther, parseUnits } from "ethers";
 import WebSocket from "ws";
 import { createServer } from "../api/server.js";
 import { Cache } from "../cache/redis.js";
@@ -18,35 +12,23 @@ import { Database } from "../db/database.js";
 import { Engine } from "../engine.js";
 import { Alerts } from "../monitoring/alerts.js";
 import { sleep } from "../shared/util.js";
+import { ADMIN, type Chain, emptyDatabase, erc20 as token, EXECUTOR, startChain, trade as sell, until, type World } from "./support.js";
 
-const DB = process.env.TEST_DATABASE_URL, REDIS = process.env.TEST_REDIS_URL, PORT = Number(process.env.TEST_RPC_PORT ?? 18545), ADMIN = "token-de-administrator-pentru-teste-0123456789";
-// cheia publica de test nr. 1 din Hardhat; nu are nicio valoare pe retelele reale
-const EXECUTOR = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
-const root = fileURLToPath(new URL("../../", import.meta.url)), dir = mkdtempSync(join(tmpdir(), "zyp-")), file = join(dir, "world.json");
-let node: ChildProcess, world: any, rpc: JsonRpcProvider, db: Database, cache: Cache, engine: Engine, api: Awaited<ReturnType<typeof createServer>>, trader: any;
+const DB = process.env.TEST_DATABASE_URL, REDIS = process.env.TEST_REDIS_URL, PORT = Number(process.env.TEST_RPC_PORT ?? 18545);
+let chain: Chain, world: World, rpc: JsonRpcProvider, db: Database, cache: Cache, engine: Engine, api: Awaited<ReturnType<typeof createServer>>, trader: any;
 
-const until = async (what: string, f: () => Promise<any> | any, ms = 40_000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) assert.fail(`${what}: nu s-a intamplat in ${ms} ms`); await sleep(150); } };
-const erc20 = (a: string, by: any = rpc) => new Contract(a, ["function balanceOf(address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function mint(address,uint256)"], by) as any;
-const T = () => world.network.tokens;
-const newEngine = async () => { const env = loadEnv({ EXECUTION_MODE: "TEST", TEST_RPC_URL: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150" }); return new Engine(env, loadNetwork("local", file.replace(".json", ".network.json")), db, cache); };
-/** Un trader vinde tokenIn in fondul Camelot V3 si muta pretul. */
-async function trade(tokenIn: string, tokenOut: string, amount: bigint) {
-  const router = world.network.camelot.v3.router; await (await erc20(tokenIn, trader).mint(trader.address, amount)).wait(); await (await erc20(tokenIn, trader).approve(router, amount)).wait();
-  const r = new Contract(router, ["function exactInputSingle((address,address,address,uint256,uint256,uint256,uint160)) returns (uint256)"], trader) as any; await (await r.exactInputSingle([tokenIn, tokenOut, trader.address, 2n ** 40n, amount, 0n, 0n])).wait();
-}
+const erc20 = (a: string, by: any = rpc) => token(a, by), T = () => world.network.tokens, trade = (tokenIn: string, tokenOut: string, amount: bigint) => sell(chain, trader, tokenIn, tokenOut, amount);
+const newEngine = async () => { const env = loadEnv({ EXECUTION_MODE: "TEST", TEST_RPC_URL: world.rpc, DATABASE_URL: DB, REDIS_URL: REDIS, CONTRACT_ADDRESS: world.contract, EXECUTOR_PRIVATE_KEY: EXECUTOR, ADMIN_TOKEN: ADMIN, SCAN_INTERVAL_MS: "150" }); return new Engine(env, loadNetwork("local", chain.file.replace(".json", ".network.json")), db, cache); };
 const transactions = () => db.transactions(50), get = async (url: string) => (await api.inject({ url })).json();
 
 describe("Motorul cap-coada", { timeout: 240_000 }, () => {
   before(async () => {
     assert.ok(DB && REDIS, "seteaza TEST_DATABASE_URL si TEST_REDIS_URL");
-    const admin = new pg.Client({ connectionString: DB }); await admin.connect(); await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public"); await admin.end();
-    node = spawn("npx", ["hardhat", "run", "scripts/local-world.ts"], { cwd: root, env: { ...process.env, LOCAL_RPC_PORT: String(PORT), LOCAL_WORLD_FILE: file }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let out = ""; node.stdout!.on("data", (d) => (out += d)); node.stderr!.on("data", (d) => (out += d)); await until("reteaua locala", () => { if (node.exitCode !== null) assert.fail(out.slice(-2_000)); return out.includes("READY"); }, 120_000);
-    world = JSON.parse(readFileSync(file, "utf8")); rpc = new JsonRpcProvider(world.rpc, 42161, { staticNetwork: true, cacheTimeout: -1 }); trader = await rpc.getSigner(6);
-    db = new Database(DB!); assert.deepEqual(await db.migrate(), ["001_init.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS!); assert.ok(await cache.connect()); await cache.client.flushdb();
+    await emptyDatabase(DB); chain = await startChain("scripts/local-world.ts", PORT); ({ world, rpc } = chain); trader = await rpc.getSigner(6);
+    db = new Database(DB); assert.deepEqual(await db.migrate(), ["001_init.sql"]); assert.deepEqual(await db.migrate(), []); cache = new Cache(REDIS); assert.ok(await cache.connect()); await cache.client.flushdb();
     engine = await newEngine(); api = await createServer(engine, new Alerts(engine.bus, db, () => engine.settings)); await engine.start(); await engine.updateSettings({ minNetProfitUsd: 0.5, maxRiskScore: 90, minExecutionProbability: 0 }, "test");
   });
-  after(async () => { await engine?.stop(); await api?.close(); await cache?.close(); await db?.close(); rpc?.destroy(); if (node?.pid) try { process.kill(-node.pid); } catch { /* deja oprit */ } });
+  after(async () => { await engine?.stop(); await api?.close(); await cache?.close(); await db?.close(); chain?.stop(); });
 
   it("piata echilibrata: urmareste fondurile, nu trimite nimic", async () => {
     await until("scanari", () => engine.scans > 5 && engine.marketRows().length > 0); assert.equal(engine.mode, "TEST"); assert.equal(engine.pools.length, 5); assert.equal((await transactions()).length, 0);

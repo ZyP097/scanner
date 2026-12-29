@@ -2,7 +2,7 @@ import { JsonRpcApiProvider, Network, type JsonRpcError, type JsonRpcPayload, ty
 import { errorText, sleep } from "../shared/util.js";
 
 export interface EndpointStatus { host: string; ok: boolean; latencyMs: number | null; failures: number; cooldownUntil: number; lastError: string | null; requests: number; lastBlock: number }
-interface Endpoint extends EndpointStatus { url: string }
+interface Endpoint extends EndpointStatus { url: string; wrongNetwork: boolean; check?: Promise<void> }
 
 /** Erori care tin de cerere, nu de server: nu are rost sa o repetam in alta parte. */
 const FINAL = /revert|out of gas|insufficient funds|nonce too|already known|underpriced|invalid opcode|intrinsic gas/i;
@@ -15,26 +15,36 @@ export class FailoverProvider extends JsonRpcApiProvider {
   readonly endpoints: Endpoint[];
   onError?: (host: string, message: string) => void;
   private readonly timeoutMs: number;
+  private readonly chainId: number;
 
   constructor(urls: string[], chainId: number, timeoutMs = 6_000) {
     const network = Network.from(chainId);
     super(network, { staticNetwork: network, batchMaxCount: 1, cacheTimeout: -1 });
     if (!urls.length) throw new Error("Nu este configurat niciun server RPC");
-    this.timeoutMs = timeoutMs;
-    this.endpoints = urls.map((url) => ({ url, host: hostOf(url), ok: true, latencyMs: null, failures: 0, cooldownUntil: 0, lastError: null, requests: 0, lastBlock: 0 }));
+    this.timeoutMs = timeoutMs; this.chainId = chainId;
+    this.endpoints = urls.map((url) => ({ url, host: hostOf(url), ok: true, latencyMs: null, failures: 0, cooldownUntil: 0, lastError: null, requests: 0, lastBlock: 0, wrongNetwork: false }));
     this._start(); // reteaua este fixata: nu mai asteptam detectarea ei
   }
 
   status(): EndpointStatus[] {
-    return this.endpoints.map(({ url: _url, ...s }) => ({ ...s, ok: s.cooldownUntil <= Date.now() && s.failures < 3 }));
+    return this.endpoints.map(({ url: _url, check: _check, wrongNetwork, ...s }) => ({ ...s, ok: !wrongNetwork && s.cooldownUntil <= Date.now() && s.failures < 3 }));
   }
 
   private ranked(): Endpoint[] {
-    const now = Date.now(), up = this.endpoints.filter((e) => e.cooldownUntil <= now);
-    return (up.length ? up : this.endpoints).slice().sort((a, b) => (a.latencyMs ?? 150) + a.failures * 200 - (b.latencyMs ?? 150) - b.failures * 200);
+    const now = Date.now(), ours = this.endpoints.filter((e) => !e.wrongNetwork), up = ours.filter((e) => e.cooldownUntil <= now);
+    return (up.length ? up : ours).slice().sort((a, b) => (a.latencyMs ?? 150) + a.failures * 200 - (b.latencyMs ?? 150) - b.failures * 200);
+  }
+
+  /** Un server de pe alta retea ar da preturi si solduri false. Il intrebam o data; daca nu este al nostru, nu il mai folosim deloc. */
+  private async verify(e: Endpoint) {
+    const r = await fetch(e.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }), signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = (await r.json()) as { result?: unknown }; if (typeof j.result !== "string") throw new Error("nu spune pe ce rețea este");
+    if (Number(j.result) !== this.chainId) { e.wrongNetwork = true; throw new Error(`este pe altă rețea (chainId ${Number(j.result)}), nu îl folosesc`); }
   }
 
   private async post(e: Endpoint, payload: JsonRpcPayload): Promise<JsonRpcResult | JsonRpcError> {
+    await (e.check ??= this.verify(e).catch((x) => { e.check = undefined; throw x; }));
     const t = performance.now();
     e.requests++;
     const r = await fetch(e.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(this.timeoutMs) });

@@ -9,7 +9,7 @@ import { WebSocketServer } from "ws";
 import { Analyzer, type GapEvent } from "../ai-analyzer/analyzer.js";
 import { evaluate, LogisticModel, wilson } from "../ai-analyzer/model.js";
 import { loadEnv } from "../config/env.js";
-import { defaultSettings, settingsSchema } from "../config/settings.js";
+import { defaultSettings, looserThan, settingsSchema } from "../config/settings.js";
 import { opportunityId } from "../executor/request.js";
 import { liveChecklist } from "../executor/live-gate.js";
 import { loadNetwork } from "../config/network.js";
@@ -82,6 +82,10 @@ describe("AI Analyzer", () => {
     const a = new Analyzer(500); a.load(Array.from({ length: 40 }, (_, i) => gap(i, i % 4 === 0, 3))); const p = a.probability(route, gap(0, true, 3).features);
     assert.equal(p.executionProbability, 0.25); assert.ok(p.probabilityInterval![0] < 0.25 && p.probabilityInterval![1] > 0.25); assert.match(p.method, /10 din 40/); assert.equal(a.report().status, "FRECVENTE OBSERVATE");
   });
+  it("cand se schimba timpul de executie, observatiile raman bune si sansa se socoteste din nou", () => {
+    const a = new Analyzer(500); a.load(Array.from({ length: 40 }, (_, i) => gap(i, i % 4 === 0, 3))); const p = () => a.probability(route, gap(0, true, 3).features).executionProbability;
+    a.setHorizon(100); assert.equal(p(), 1); a.setHorizon(3_000); assert.equal(p(), 0); a.setHorizon(500); assert.equal(p(), 0.25); assert.equal(a.observations, 40);
+  });
   it("modelul invata o regula reala si o masoara pe date pe care nu le-a vazut", () => {
     const a = new Analyzer(500), rnd = lcg(7), data = Array.from({ length: 1_200 }, (_, i) => { const m = rnd() * 40; return gap(i, rnd() < 1 / (1 + Math.exp(-(m - 20) / 4)), m); }); a.load(data);
     assert.equal(a.report().status, "MODEL ACTIV"); assert.ok(a.metrics!.brier < a.metrics!.baselineBrier * 0.7); assert.ok(a.metrics!.auc! > 0.85);
@@ -144,25 +148,37 @@ describe("Risk Manager", () => {
 
 describe("RPC Failure", () => {
   const servers: ReturnType<typeof createServer>[] = [];
-  const fake = async (answer: (body: any, n: number) => { status?: number; body?: any; delay?: number }) => { let n = 0; const s = createServer(async (q: IncomingMessage, r) => { let d = ""; for await (const c of q) d += c; const b = JSON.parse(d), a = answer(b, ++n); if (a.delay) await sleep(a.delay); r.statusCode = a.status ?? 200; r.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, ...a.body })); }); await new Promise<void>((f) => s.listen(0, "127.0.0.1", f)); servers.push(s); return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, calls: () => n }; };
+  const fake = async (answer: (body: any, n: number) => { status?: number; body?: any; delay?: number }, chain = 42161) => { let n = 0; const s = createServer(async (q: IncomingMessage, r) => { let d = ""; for await (const c of q) d += c; const b = JSON.parse(d); if (b.method === "eth_chainId") { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, result: "0x" + chain.toString(16) })); return; } const a = answer(b, ++n); if (a.delay) await sleep(a.delay); r.statusCode = a.status ?? 200; r.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, ...a.body })); }); await new Promise<void>((f) => s.listen(0, "127.0.0.1", f)); servers.push(s); return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, calls: () => n }; };
   after(() => servers.forEach((s) => s.close()));
   it("trece la urmatorul server la eroare HTTP, limita sau lipsa de raspuns", async () => {
     const bad = await fake(() => ({ status: 429, body: {} })), slow = await fake(() => ({ delay: 2_000, body: { result: "0x1" } })), good = await fake(() => ({ body: { result: "0x2a" } })), p = new FailoverProvider([bad.url, slow.url, good.url], 42161, 300);
     assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(bad.calls(), 1); const st = p.status(); assert.equal(st[0].ok, false); assert.equal(st[2].ok, true); p.destroy();
   });
   it("o tranzactie anulata de contract nu este tratata ca problema de server", async () => { const a = await fake(() => ({ body: { error: { code: 3, message: "execution reverted", data: "0x12345678" } } })), b = await fake(() => ({ body: { result: "0x1" } })), p = new FailoverProvider([a.url, b.url], 42161); await assert.rejects(p.send("eth_call", [{}, "latest"])); assert.equal(b.calls(), 0); p.destroy(); });
+  it("un server de pe alta retea nu este folosit niciodata", async () => {
+    const other = await fake(() => ({ body: { result: "0xbad" } }), 1), good = await fake(() => ({ body: { result: "0x2a" } })), p = new FailoverProvider([other.url, good.url], 42161, 300);
+    for (let i = 0; i < 5; i++) assert.equal(await p.send("eth_blockNumber", []), "0x2a"); assert.equal(other.calls(), 0); const [st] = p.status(); assert.equal(st.ok, false); assert.match(st.lastError!, /altă rețea \(chainId 1\)/); p.destroy();
+    const alone = new FailoverProvider([other.url], 42161, 300); await assert.rejects(alone.send("eth_blockNumber", []), /Toate serverele RPC au eșuat/); alone.destroy();
+  });
   it("daca toate cad, spune asta in loc sa ramana agatat", async () => { const a = await fake(() => ({ status: 500, body: {} })), p = new FailoverProvider([a.url], 42161, 300); await assert.rejects(p.send("eth_blockNumber", []), /Toate serverele RPC au eșuat/); p.destroy(); });
   it("adresele cu chei nu apar in mesajele de eroare", () => assert.equal(errorText(new Error("nu raspunde https://rpc.example.com/v2/CHEIE-SECRETA acum")), "nu raspunde rpc.example.com acum"));
 });
 
 describe("Configurare si LIVE", () => {
+  it("in LIVE nimic nu poate deveni mai permisiv: maxime, minime si liste", () => {
+    const now = defaultSettings(), looser = (p: Partial<typeof now>) => looserThan({ ...now, ...p }, now); assert.deepEqual(looser({}), []);
+    for (const [k, v] of Object.entries(now)) { // fiecare setare numerica este ori un maxim, ori un minim; pragurile de anuntare nu tin de risc
+      if (typeof v !== "number" || k === "highProfitUsd") continue; const up = looser({ [k]: v * 1.5 + 1 }), down = looser({ [k]: v / 2 }); assert.deepEqual([...up, ...down], [k], k); assert.equal(up.length === 1, k.startsWith("max") || k === "opportunityTtlMs" || k === "txDeadlineSeconds", k);
+    }
+    assert.deepEqual(looser({ dexWhitelist: ["UNISWAP_V3"], tokenWhitelist: ["WETH"] }), []); assert.deepEqual(looser({ tokenWhitelist: [...now.tokenWhitelist, "NOU"] }), ["tokenWhitelist"]);
+  });
   it("secretele pot veni din fisiere, fara sa apara in mediu", () => { const f = join(mkdtempSync(join(tmpdir(), "zyp-")), "token"); writeFileSync(f, "un-token-de-administrator-destul-de-lung-1234\n"); assert.equal(loadEnv({ ADMIN_TOKEN_FILE: f }).ADMIN_TOKEN, "un-token-de-administrator-destul-de-lung-1234"); });
   it("LIVE nu se poate porni din variabile de mediu", () => { assert.throws(() => loadEnv({ EXECUTION_MODE: "LIVE" }), /LIVE nu se pornește/); assert.equal(loadEnv({}).EXECUTION_MODE, "SIMULATION"); assert.equal(loadEnv({}).LIVE_TRADING_ALLOWED, false); });
   it("tokenul de administrator scurt este refuzat", () => assert.throws(() => loadEnv({ ADMIN_TOKEN: "scurt" }), /32/));
   it("lista de verificari este plina de refuzuri cat timp nimic nu este pregatit", () => {
-    const items = liveChecklist({ env: loadEnv({}), net: loadNetwork("arbitrum", ""), settings: defaultSettings(), contract: null, wallet: null, addressChecks: null, lastSimulation: null, databaseOk: true, cacheOk: true, blocked: null });
+    const items = liveChecklist({ env: loadEnv({}), net: loadNetwork("arbitrum", ""), settings: defaultSettings(), contract: null, wallet: null, addressChecks: null, lastSimulation: null, localCopy: true, observations: 0, databaseOk: true, cacheOk: true, blocked: null });
     // raportul testelor este in proiect, pentru codul compilat acum; restul nu poate trece fara contract, portofel si audit
-    assert.deepEqual(items.filter((i) => i.ok && i.id !== "tests").map((i) => i.id).sort(), ["breaker", "services"]); for (const id of ["audit", "deployment", "wallet", "limits", "simulation", "addresses"]) assert.ok(items.some((i) => i.id === id && !i.ok), id);
+    assert.deepEqual(items.filter((i) => i.ok && i.id !== "tests").map((i) => i.id).sort(), ["breaker", "services"]); for (const id of ["network", "analyzer", "audit", "deployment", "wallet", "limits", "simulation", "addresses"]) assert.ok(items.some((i) => i.id === id && !i.ok), id);
   });
 });
 

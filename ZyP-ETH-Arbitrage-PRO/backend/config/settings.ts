@@ -26,3 +26,11 @@ export const settingsSchema = z.object({
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export const defaultSettings = (): Settings => settingsSchema.parse({});
+
+const CEILINGS = ["maxLoanUsd", "maxSlippageBps", "maxPriceImpactBps", "maxDailyGasUsd", "maxDailyExposureUsd", "maxFailedTransactions", "maxPendingTransactions", "maxGasPriceGwei", "maxOracleDeviationBps", "opportunityTtlMs", "txDeadlineSeconds", "maxRiskScore"] as const;
+const FLOORS = ["minNetProfitUsd", "minPoolLiquidityUsd", "minExecutionProbability", "executionLatencyMs"] as const;
+const LISTS = ["tokenWhitelist", "dexWhitelist"] as const;
+/** Setarile care ar fi mai permisive decat cele de acum: un maxim mai mare, un minim mai mic sau ceva nou intr-o lista. */
+export function looserThan(next: Settings, now: Settings): string[] {
+  return [...CEILINGS.filter((k) => next[k] > now[k]), ...FLOORS.filter((k) => next[k] < now[k]), ...LISTS.filter((k) => (next[k] as string[]).some((x) => !(now[k] as string[]).includes(x)))];
+}
