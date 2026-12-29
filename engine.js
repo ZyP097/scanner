@@ -422,6 +422,7 @@ export function createEngine(chainKey){
     for(const c of r.hits){if(pick.length>=8)break;if(c.legs.some(l=>(uses.get(l.p)||0)>=3))continue;for(const l of c.legs)uses.set(l.p,(uses.get(l.p)||0)+1);pick.push(c)}
     if(full||now-lastFull>10000){lastFull=now;const k=new Set(pick.map(c=>c.key));pick=[...pick,...[...r.rows.slice(0,4).map(x=>x.top),...r.tri.slice(0,3)].filter(c=>!k.has(c.key))].slice(0,10)}
     if(pick.length&&G.simOK!==false)await G.simulate(pick.map(c=>({c,xs:sizes(c)})));
+    if(ghosts.size>3000)for(const [k,g] of ghosts)if(g.until<now)ghosts.delete(k);
     const good=pick.filter(c=>c.sim);
     for(const c of good){c.net=c.sim.net;c.x=c.sim.x;c.gas=c.sim.gas;if(c.est>0&&c.net<=0n)ghosts.set(c.key,{est:c.est,until:now+15000})}
     for(const c of pick)if(!c.sim&&c.est>0){ // schimbul esueaza: token blocat sau fond special

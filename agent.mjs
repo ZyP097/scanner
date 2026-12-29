@@ -67,7 +67,8 @@ async function watch(key,more,known=[]){
         for(const [k,c] of now){ // o diferenta de pret se numara o singura data cat ramane deschisa, chiar daca apare pe mai multe trasee
           const pools=c.legs.map(l=>l.p.id||l.p.a),dup=[...open.values()].some(v=>v.some(p=>pools.includes(p)));
           open.set(k,pools);if(dup)continue;
-          s.plus++;s.all+=eth(c.net);const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
+          s.plus++;s.all+=eth(c.net);const hh=((s.hours??={})[new Date(r.at).getUTCHours()]??=[0,0]);hh[0]++;hh[1]+=eth(c.net); // pe ore (UTC): numar si suma
+          const f={at:r.at,chain:key,path:pathText(c),x:eth(c.x),net:eth(c.net),gas:Number(c.gas),ms:0,after:null};db.finds.unshift(f);
           tracks.push(G.track(c,r.at).then(async v=>{f.ms=v.ms;f.after=v.after===null?null:eth(v.after);if(v.ms>=C.hold){s.held++;s.sum+=Math.max(0,f.after??0)}
             await wait(3000);const w=await G.winner(c,r.n);if(!w)return; // cine a luat-o si cat a platit
             f.win=w;if(w.bot){s.won++;s.wonMs+=w.ms;s.wonTip+=w.tip;s.wonNet+=f.net}
@@ -90,5 +91,5 @@ const [more,known]=await Promise.all([publicServers(),uniswapList()]);
 const turn=NETS[db.runs%NETS.length],fresh=popular(CHAINS[turn]).then(l=>{if(l.length>=5)db.chains[turn].tokens=l});
 await Promise.all(NETS.map(k=>watch(k,more[k],known[k])));
 await Promise.race([fresh,wait(30000)]);
-db.runs++;db.last=Date.now();db.minutes=minutes;db.finds=db.finds.slice(0,150);
+db.runs++;db.last=Date.now();db.minutes=minutes;db.finds=db.finds.slice(0,300);
 fs.writeFileSync(file,JSON.stringify(db));process.exit(0);

@@ -85,7 +85,7 @@ details div{font-size:14px}.w,#log div,#finds div{padding:14px 0;border-top:1px 
 <p>Un câștig pe hârtie nu înseamnă câștig sigur: alți boți pot lua ocazia înaintea ta.</p></section>
 </main>
 <script type="module">
-import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=13";
+import {CHAINS,createEngine,pathText,midText,host} from "./engine.js?v=14";
 const $=i=>document.getElementById(i);
 const DATA="https://raw.githubusercontent.com/ZyP097/scanner/data/agent.json";
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -220,7 +220,7 @@ async function agent(){
     const d=await r.json(),f=(v,n=6)=>v.toLocaleString("ro-RO",{minimumFractionDigits:n,maximumFractionDigits:n}),L=Object.entries(d.chains).filter(([k,c])=>CHAINS[k]&&c.looks);
     $("amsg").textContent=`Ultima rulare: ${when(d.last)}. Rulări: ${d.runs}, din ${when(d.since)}.`;
     $("asum").replaceChildren(...L.sort(([,a],[,b])=>b.sum-a.sum||(b.best??-9)-(a.best??-9)).map(([k,c])=>row(CHAINS[k].name,c.sum>0?`+${f(c.sum)} ETH (${cents(c.sum,c.usd||0)})`:"fără profit încă",
-      `${c.nTok} tokenuri, ${c.pools} fonduri, ${c.looks.toLocaleString("ro-RO")} verificări în ${Math.round(c.min)} min. ${c.plus} ocazii pe plus${c.plus?` (în total ${cents(c.all||0,c.usd)})`:""}, ${c.held} au rezistat. ${c.won?`${c.won} au fost luate de alți boți, în medie după ${secs(c.wonMs/c.won)}; ei au plătit ${Math.round(c.wonTip/c.wonNet*100)}% din câștig ca să fie primii. `:""}${c.best===null?"":`Cel mai bun câștig: ${f(c.best)} ETH.`}${c.min>=60&&c.sum>0?` În ritmul acesta, cel mult ${cents(c.sum/c.min*1440,c.usd)} pe zi.`:""}`,c.sum>0?"pos":"")));
+      `${c.nTok} tokenuri, ${c.pools} fonduri, ${c.looks.toLocaleString("ro-RO")} verificări în ${Math.round(c.min)} min. ${c.plus} ocazii pe plus${c.plus?` (în total ${cents(c.all||0,c.usd)})`:""}, ${c.held} au rezistat. ${c.won?`${c.won} au fost luate de alți boți, în medie după ${secs(c.wonMs/c.won)}; ei au plătit ${Math.round(c.wonTip/c.wonNet*100)}% din câștig ca să fie primii. `:""}${c.best===null?"":`Cel mai bun câștig: ${f(c.best)} ETH.`}${c.min>=60&&c.all>0?` În ritmul acesta ar fi cel mult ${cents(c.all/c.min*1440,c.usd)} pe zi, dacă le-ai prinde pe toate.`:""}`,c.sum>0?"pos":"")));
     $("aserv").replaceChildren(...L.filter(([,c])=>c.servers).map(([k,c])=>{const l=c.servers;return row(CHAINS[k].name,l[0]?`${l[0].h}, ${l[0].ms} ms`:"niciunul",`din ${c.tested} testate. Rezerve: ${l.slice(1,5).map(x=>x.h).join(", ")||"niciuna"}`)}));
     $("finds").replaceChildren(...d.finds.slice(0,40).map(o=>{const e=el("div",o.path),u=d.chains[o.chain]?.usd||0;e.append(el("small",`${CHAINS[o.chain]?.name}, ${when(o.at)}, sumă ${f(o.x,3)} ETH, câștig ${f(o.net)} ETH (${cents(o.net,u)}), ${o.ms?"a rezistat "+secs(o.ms):"a dispărut imediat"}${o.win?.bot?`. Luată de alt bot după ${secs(o.win.ms)}, care a plătit ${cents(o.win.tip,u)} ca să fie primul`:""}`));return e}));
     if(!d.finds.length)$("finds").append(el("p","Nicio ocazie găsită până acum."));
