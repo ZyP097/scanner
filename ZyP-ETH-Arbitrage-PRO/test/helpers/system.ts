@@ -36,7 +36,8 @@ export async function deploySystem(ethers: HardhatEthers) {
   const uni = await ethers.deployContract("MockUniswapRouter");
   const camV3 = await ethers.deployContract("MockCamelotV3Router");
   const camV2 = await ethers.deployContract("MockCamelotV2Router");
-  for (const r of [uni, camV3, camV2]) {
+  const camV4 = await ethers.deployContract("MockCamelotV4Router");
+  for (const r of [uni, camV4, camV3, camV2]) {
     await weth.mint(r.target, e18(1_000_000));
     await usdc.mint(r.target, e6(1_000_000_000));
     await arb.mint(r.target, e18(1_000_000_000));
@@ -45,28 +46,29 @@ export async function deploySystem(ethers: HardhatEthers) {
   await uni.setPool(weth.target, usdc.target, e18(10_000), e6(15_500_000));
   await camV3.setPool(weth.target, usdc.target, e18(10_000), e6(15_650_000));
   await camV2.setPool(weth.target, usdc.target, e18(1_000), e6(1_580_000));
+  await camV4.setPool(weth.target, usdc.target, e18(2_000), e6(3_128_000));
   // ARB: pretul corect este 0,5 USD; pe Camelot este putin mai scump in ETH
   await uni.setPool(usdc.target, arb.target, e6(5_000_000), e18(10_000_000));
   await camV3.setPool(arb.target, weth.target, e18(10_000_000), e18(3_260));
 
   const zyp = await ethers.deployContract("ZyPArbitrage", [admin.address, 0, provider.target, sequencer.target, treasury.address]);
   const uniAdapter = await ethers.deployContract("UniswapAdapter", [uni.target]);
-  const camAdapter = await ethers.deployContract("CamelotAdapter", [camV3.target, camV2.target]);
+  const camAdapter = await ethers.deployContract("CamelotAdapter", [camV4.target, camV3.target, camV2.target]);
 
   await zyp.approveToken(weth.target, ethFeed.target, DAY);
   await zyp.approveToken(usdc.target, usdcFeed.target, DAY);
   await zyp.approveToken(arb.target, arbFeed.target, DAY);
   await zyp.approveAdapter(uniAdapter.target, [uni.target]);
-  await zyp.approveAdapter(camAdapter.target, [camV3.target, camV2.target]);
+  await zyp.approveAdapter(camAdapter.target, [camV4.target, camV3.target, camV2.target]);
   await zyp.setAssetLimits(weth.target, e18(100), e18(300), e18("0.001"));
   await zyp.setAssetLimits(usdc.target, e6(150_000), e6(400_000), e6(1));
   await zyp.grantRole(await zyp.EXECUTOR_ROLE(), executor.address);
   await zyp.grantRole(await zyp.GUARDIAN_ROLE(), guardian.address);
   await zyp.unpause();
 
-  const routers = { uni, camV3, camV2 };
-  const adapterOf = { uni: uniAdapter.target, camV3: camAdapter.target, camV2: camAdapter.target };
-  const dataOf = { uni: encodeFee(ethers, 500), camV3: encodeVersion(ethers, 3), camV2: encodeVersion(ethers, 2) };
+  const routers = { uni, camV4, camV3, camV2 };
+  const adapterOf = { uni: uniAdapter.target, camV4: camAdapter.target, camV3: camAdapter.target, camV2: camAdapter.target };
+  const dataOf = { uni: encodeFee(ethers, 500), camV4: encodeVersion(ethers, 4), camV3: encodeVersion(ethers, 3), camV2: encodeVersion(ethers, 2) };
   type Venue = keyof typeof routers;
 
   let counter = 0;
@@ -100,7 +102,7 @@ export async function deploySystem(ethers: HardhatEthers) {
 
   return {
     ethers, admin, executor, guardian, treasury, attacker, weth, usdc, arb, ethFeed, usdcFeed, arbFeed, sequencer,
-    provider, pool, uni, camV3, camV2, zyp, uniAdapter, camAdapter, request, premium, cheapFirst, e18, e6,
+    provider, pool, uni, camV4, camV3, camV2, zyp, uniAdapter, camAdapter, request, premium, cheapFirst, e18, e6,
   };
 }
 export type System = Awaited<ReturnType<typeof deploySystem>>;

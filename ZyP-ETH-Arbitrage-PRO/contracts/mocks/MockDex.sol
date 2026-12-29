@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ICamelotV3SwapRouter, IUniswapV3SwapRouter} from "../interfaces/IDexRouters.sol";
+import {ICamelotV3SwapRouter, ICamelotV4SwapRouter, IUniswapV3SwapRouter} from "../interfaces/IDexRouters.sol";
 
 /// @dev Doar pentru teste: un schimb cu produs constant si taxa, cu acelasi ABI ca routerele reale.
 abstract contract MockPools {
@@ -68,6 +68,17 @@ contract MockCamelotV3Router is MockPools {
     }
 
     function exactInputSingle(ICamelotV3SwapRouter.ExactInputSingleParams calldata p) external returns (uint256) {
+        return _trade(p.tokenIn, p.tokenOut, p.amountIn, p.amountOutMinimum, p.recipient, p.deadline);
+    }
+}
+
+contract MockCamelotV4Router is MockPools {
+    constructor() {
+        feePpm = 100;
+    }
+
+    function exactInputSingle(ICamelotV4SwapRouter.ExactInputSingleParams calldata p) external returns (uint256) {
+        require(p.deployer == address(0));
         return _trade(p.tokenIn, p.tokenOut, p.amountIn, p.amountOutMinimum, p.recipient, p.deadline);
     }
 }

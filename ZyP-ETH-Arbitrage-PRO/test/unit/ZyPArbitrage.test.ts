@@ -33,11 +33,13 @@ describe("Flash Loan Success", () => {
     expect(await s.arb.balanceOf(s.zyp.target)).to.equal(0n);
   });
 
-  it("merge prin routerul Camelot V2", async () => {
-    const r = await s.request([["camV2", s.weth, s.usdc], ["uni", s.usdc, s.weth]], s.e18(2));
-    await run(r);
-    expect(await s.weth.balanceOf(s.treasury.address)).to.be.greaterThan(0n);
-  });
+  for (const venue of ["camV2", "camV4"] as const) {
+    it(`merge prin routerul Camelot ${venue.slice(3)}`, async () => {
+      const r = await s.request([[venue, s.weth, s.usdc], ["uni", s.usdc, s.weth]], s.e18(2));
+      await run(r);
+      expect(await s.weth.balanceOf(s.treasury.address)).to.equal(r.steps[1].quotedOut - s.e18(2) - s.premium(s.e18(2)));
+    });
+  }
 
   it("emite cate un eveniment pentru fiecare schimb", async () => {
     const r = await s.request(s.cheapFirst, s.e18(1)), tx = run(r);
@@ -173,7 +175,7 @@ describe("Invalid Router", () => {
   });
   it("adaptoarele resping parametri cu alta lungime sau versiune", async () => {
     const r = await s.request(s.cheapFirst, s.e18(1));
-    for (const data of ["0x", "0x" + "00".repeat(64), encodeVersion(ethers, 4)]) {
+    for (const data of ["0x", "0x" + "00".repeat(64), encodeVersion(ethers, 5)]) {
       await expect(run({ ...r, steps: [{ ...r.steps[0], data }, r.steps[1]] })).to.be.revertedWithCustomError(s.camAdapter, "InvalidData");
     }
   });

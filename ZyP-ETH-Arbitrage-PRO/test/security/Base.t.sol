@@ -7,7 +7,12 @@ import {UniswapAdapter} from "../../contracts/UniswapAdapter.sol";
 import {ZyPArbitrage} from "../../contracts/ZyPArbitrage.sol";
 import {ArbitrageTypes} from "../../contracts/libraries/ArbitrageTypes.sol";
 import {MockAavePool, MockAddressesProvider} from "../../contracts/mocks/MockAave.sol";
-import {MockCamelotV2Router, MockCamelotV3Router, MockUniswapRouter} from "../../contracts/mocks/MockDex.sol";
+import {
+    MockCamelotV2Router,
+    MockCamelotV3Router,
+    MockCamelotV4Router,
+    MockUniswapRouter
+} from "../../contracts/mocks/MockDex.sol";
 import {MockFeed} from "../../contracts/mocks/MockFeed.sol";
 import {MockERC20} from "../../contracts/mocks/MockTokens.sol";
 
@@ -47,20 +52,21 @@ abstract contract Base is Test {
         uni = new MockUniswapRouter();
         cam = new MockCamelotV3Router();
         MockCamelotV2Router cam2 = new MockCamelotV2Router();
+        MockCamelotV4Router cam4 = new MockCamelotV4Router();
         weth.mint(address(uni), 1e30);
         weth.mint(address(cam), 1e30);
         usdc.mint(address(uni), 1e24);
         usdc.mint(address(cam), 1e24);
         uniAdapter = address(new UniswapAdapter(address(uni)));
-        camAdapter = address(new CamelotAdapter(address(cam), address(cam2)));
+        camAdapter = address(new CamelotAdapter(address(cam4), address(cam), address(cam2)));
         zyp = new ZyPArbitrage(address(this), 0, address(provider), address(sequencer), TREASURY);
         zyp.approveToken(address(weth), address(ethFeed), 365 days);
         zyp.approveToken(address(usdc), address(usdcFeed), 365 days);
         address[] memory r1 = new address[](1);
         r1[0] = address(uni);
         zyp.approveAdapter(uniAdapter, r1);
-        address[] memory r2 = new address[](2);
-        (r2[0], r2[1]) = (address(cam), address(cam2));
+        address[] memory r2 = new address[](3);
+        (r2[0], r2[1], r2[2]) = (address(cam4), address(cam), address(cam2));
         zyp.approveAdapter(camAdapter, r2);
         zyp.setAssetLimits(address(weth), 1_000 ether, 1e30, MIN_PROFIT);
         zyp.setAssetLimits(address(usdc), 1_500_000e6, 1e24, 1e5);

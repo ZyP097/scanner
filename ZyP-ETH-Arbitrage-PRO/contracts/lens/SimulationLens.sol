@@ -26,6 +26,7 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
         address addressesProvider;
         address sequencerFeed;
         address uniswapRouter;
+        address camelotV4Router;
         address camelotV3Router;
         address camelotV2Router;
     }
@@ -73,10 +74,10 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
     /// @dev Imprumuta suma, face schimburile reale si anuleaza totul. Rezultatul calatoreste in eroarea Quoted.
     function quote(Network calldata n, Hop[][] calldata routes, address[] calldata assets, uint256[] calldata amounts)
         external
-        returns (Quote[] memory out, uint256 blockNumber)
+        returns (Quote[] memory out)
     {
         address uni = address(new UniswapAdapter(n.uniswapRouter));
-        address cam = address(new CamelotAdapter(n.camelotV3Router, n.camelotV2Router));
+        address cam = address(new CamelotAdapter(n.camelotV4Router, n.camelotV3Router, n.camelotV2Router));
         address pool = IPoolAddressesProvider(n.addressesProvider).getPool();
         out = new Quote[](routes.length);
         for (uint256 i; i < routes.length; ++i) {
@@ -95,7 +96,6 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
                 }
             }
         }
-        blockNumber = block.number;
     }
 
     function executeOperation(address asset, uint256 amount, uint256 premium, address, bytes calldata params)
@@ -135,7 +135,7 @@ contract SimulationLens is IFlashLoanSimpleReceiver {
         ArbitrageTypes.ArbitrageRequest memory r
     ) external returns (Execution memory e) {
         address uni = address(new UniswapAdapter(n.uniswapRouter));
-        address cam = address(new CamelotAdapter(n.camelotV3Router, n.camelotV2Router));
+        address cam = address(new CamelotAdapter(n.camelotV4Router, n.camelotV3Router, n.camelotV2Router));
         ZyPArbitrage z = new ZyPArbitrage(address(this), 0, n.addressesProvider, n.sequencerFeed, msg.sender);
         for (uint256 i; i < tokens.length; ++i) z.approveToken(tokens[i].token, tokens[i].feed, tokens[i].heartbeat);
         z.approveAdapter(uni, IDexAdapter(uni).routers());

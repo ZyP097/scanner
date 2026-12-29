@@ -1,4 +1,9 @@
-import hardhatToolboxMochaEthers from "@nomicfoundation/hardhat-toolbox-mocha-ethers";
+import hardhatEthers from "@nomicfoundation/hardhat-ethers";
+import hardhatChaiMatchers from "@nomicfoundation/hardhat-ethers-chai-matchers";
+import hardhatKeystore from "@nomicfoundation/hardhat-keystore";
+import hardhatMocha from "@nomicfoundation/hardhat-mocha";
+import hardhatNetworkHelpers from "@nomicfoundation/hardhat-network-helpers";
+import hardhatVerify from "@nomicfoundation/hardhat-verify";
 import { configVariable, defineConfig } from "hardhat/config";
 
 // SOLC_PATH: compilator local, pentru masini fara acces la binaries.soliditylang.org. Versiunea este verificata oricum.
@@ -7,7 +12,7 @@ const compiler = (settings: object) => ({ version: "0.8.24", ...(solcPath ? { pa
 const optimized = { viaIR: true, optimizer: { enabled: true, runs: 2_000 }, evmVersion: "cancun" };
 
 export default defineConfig({
-  plugins: [hardhatToolboxMochaEthers],
+  plugins: [hardhatEthers, hardhatChaiMatchers, hardhatKeystore, hardhatMocha, hardhatNetworkHelpers, hardhatVerify],
   solidity: {
     profiles: {
       default: compiler(optimized),

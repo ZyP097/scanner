@@ -34,6 +34,23 @@ interface ICamelotV3SwapRouter {
     function exactInputSingle(ExactInputSingleParams calldata params) external payable returns (uint256 amountOut);
 }
 
+/// @notice Routerul Camelot V4 (Algebra Integral). deployer este zero pentru fondurile obisnuite.
+interface ICamelotV4SwapRouter {
+    struct ExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        address deployer;
+        address recipient;
+        uint256 deadline;
+        uint256 amountIn;
+        uint256 amountOutMinimum;
+        uint160 limitSqrtPrice;
+    }
+
+    function factory() external view returns (address);
+    function exactInputSingle(ExactInputSingleParams calldata params) external payable returns (uint256 amountOut);
+}
+
 /// @notice Routerul Camelot V2. Singura functie de vanzare exacta disponibila cere si o adresa de recomandare (referrer).
 interface ICamelotV2Router {
     function factory() external view returns (address);

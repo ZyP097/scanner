@@ -1,0 +1,42 @@
+name: ZyP PRO
+on:
+  push:
+    branches: [pro, main]
+    paths: ["ZyP-ETH-Arbitrage-PRO/**", ".github/workflows/pro-ci.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pro-ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: ZyP-ETH-Arbitrage-PRO
+jobs:
+  contracts:
+    name: Contracte (unitare, integrare, fuzz, invariant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx hardhat build
+      - run: npm test
+  fork:
+    name: Teste pe fork Arbitrum One
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Alege un server RPC public
+        run: echo "ARBITRUM_FORK_RPC_URL=$(node scripts/pick-rpc.mjs)" >> "$GITHUB_ENV"
+      - run: npm run test:fork
+      - run: npx hardhat run scripts/verify-addresses.ts --network fork
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: adrese, path: ZyP-ETH-Arbitrage-PRO/docs/ADRESE.md, if-no-files-found: ignore }
