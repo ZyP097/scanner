@@ -485,7 +485,7 @@ export function createEngine(chain){ // cheie din CHAINS sau o configurare propr
       if(top)tri.push(top);
     }
     // trei tokenuri fara moneda retelei, de ex. USDC -> WETH -> LINK -> USDC
-    const fn=l=>l.back?l.p.b:l.p.f,few=l=>l.length<4?l:[...l].sort((a,b)=>keep(b)-keep(a)).slice(0,4),order=new Map(G.markets.map((m,i)=>[m,i]));
+    const fn=l=>l.back?l.p.b:l.p.f,few=l=>l.length<4?l:[...l].sort((a,b)=>fn(b)[0]/fn(b)[1]-fn(a)[0]/fn(a)[1]).slice(0,4),order=new Map(G.markets.map((m,i)=>[m,i]));
     for(const [a,na] of adj)if(a.live?.length){
       const e=mid(a),entry=a.live.reduce((x,y)=>y.X>x.X?y:x);if(!e)continue;
       for(const [b,ab] of na)for(const [c,bc] of adj.get(b)||[]){
